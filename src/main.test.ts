@@ -70,6 +70,9 @@ function node() {
     value: '',
     innerHTML: '',
     appendChild: vi.fn(),
+    replaceChildren: vi.fn(),
+    append: vi.fn(),
+    hasChildNodes: () => false,
     href: '',
     target: '',
     rel: '',
@@ -148,6 +151,7 @@ beforeEach(() => {
   vi.spyOn(userSettings, 'fetchBlacklistedTags').mockResolvedValue('');
   adapter = new DanbooruAdapter();
   vi.spyOn(adapter, 'getPosts').mockResolvedValue({ posts: [], hasSourcePosts: false });
+  vi.spyOn(adapter, 'getTagDetails').mockResolvedValue(null);
   vi.spyOn(adapter, 'getPostCount').mockResolvedValue(41);
 });
 afterEach(() => {
@@ -156,6 +160,85 @@ afterEach(() => {
 });
 
 describe('masonry launch and tag search', () => {
+  it('uses the initial native details and ignores a stale lookup after a new search', async () => {
+    const details = {
+      kind: 'wiki' as const, url: `${adapter.origin}/wiki_pages/old`, name: '',
+      summary: '', aliases: [], related: [], links: [], accounts: [],
+    };
+    vi.spyOn(adapter, 'readTagDetails').mockReturnValue(details);
+    let resolveStale!: (value: typeof details) => void;
+    vi.mocked(adapter.getTagDetails).mockReturnValueOnce(new Promise((resolve) => { resolveStale = resolve; }));
+
+    boot(adapter);
+    await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
+    const button = nodes.get('dmh-tag-details-toggle')!;
+    expect(button.disabled).toBe(false);
+    const toggle = button.handlers.get('click')![0];
+    const panel = nodes.get('dmh-tag-details-panel')!;
+    await toggle({});
+    expect(panel.append).toHaveBeenCalledOnce();
+    expect(adapter.getTagDetails).not.toHaveBeenCalled();
+
+    const submit = nodes.get('dmh-search')!.handlers.get('submit')![0];
+    const input = nodes.get('dmh-tags')!;
+    input.value = 'first';
+    submit({ preventDefault() {} });
+    expect(panel.hidden).toBe(true);
+    expect(adapter.getTagDetails).not.toHaveBeenCalled();
+    const loading = toggle({});
+    const signal = vi.mocked(adapter.getTagDetails).mock.calls[0][1];
+    input.value = 'sky clouds';
+    submit({ preventDefault() {} });
+    expect(signal.aborted).toBe(true);
+    resolveStale(details);
+    await loading;
+    expect(button.disabled).toBe(true);
+    expect(panel.append).toHaveBeenCalledOnce();
+  });
+
+  it('switches from history to details and disables details while editing or clearing', async () => {
+    boot(adapter);
+    await vi.waitFor(() => expect(renderShell).toHaveBeenCalledOnce());
+    const input = nodes.get('dmh-tags')!;
+    const button = nodes.get('dmh-tag-details-toggle')!;
+    const historyPanel = nodes.get('dmh-search-panel')!;
+    const fire = (name: string) => input.handlers.get(name)!.forEach((fn) => fn({ target: input }));
+    fire('focus');
+    expect(historyPanel.hidden).toBe(false);
+    await button.handlers.get('click')![0]({});
+    expect(historyPanel.hidden).toBe(true);
+    expect(nodes.get('dmh-tag-details-panel')!.hidden).toBe(false);
+    input.value = '';
+    fire('input');
+    expect(button.disabled).toBe(true);
+    expect(nodes.get('dmh-tag-details-panel')!.hidden).toBe(true);
+    expect(historyPanel.hidden).toBe(false);
+    input.value = 'old';
+    nodes.get('dmh-search')!.handlers.get('submit')![0]({ preventDefault() {} });
+    expect(button.disabled).toBe(false);
+    input.value = 'old second';
+    fire('input');
+    expect(button.disabled).toBe(true);
+  });
+
+  it('retries failed details on reopen and reuses an empty result until the search changes', async () => {
+    vi.mocked(adapter.getTagDetails).mockRejectedValueOnce(new Error('offline'));
+    boot(adapter);
+    await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
+    const button = nodes.get('dmh-tag-details-toggle')!;
+    const panel = nodes.get('dmh-tag-details-panel')!;
+    const toggle = button.handlers.get('click')![0];
+    await toggle({});
+    expect(panel.hidden).toBe(false);
+    panel.handlers.get('keydown')![0]({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    expect(panel.hidden).toBe(true);
+    expect(button.focus).toHaveBeenCalledOnce();
+    await toggle({});
+    await toggle({});
+    await toggle({});
+    expect(adapter.getTagDetails).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['dmh-search-lists', 'dmh-viewer-info', 'dmh-viewer-tags-list', 'dmh-ac', 'dmh-tags'])(
     'preserves keyboard focus in %s when delayed translations arrive', async (id) => {
       vi.stubGlobal('GM_getValue', (key: string, fallback: unknown) => {

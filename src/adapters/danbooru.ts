@@ -1,6 +1,7 @@
 import { fetchAutocompleteJson } from '../api/autocomplete';
 import { createFavorite, deleteFavorite, isPostFavorited } from '../api/favorites';
 import { fetchPostCount, fetchPostsJson } from '../api/posts';
+import { fetchTagDetails, readTagDetails } from '../api/tagDetails';
 import { normalizePost as normalizeDanbooruPost } from '../core/normalizePost';
 import { mergePostsUrl } from '../utils/url';
 import type {
@@ -33,6 +34,14 @@ export class DanbooruAdapter implements BooruAdapter {
 
   getAutocomplete(query: string): Promise<AutocompleteItem[]> {
     return fetchAutocompleteJson(this.origin, query);
+  }
+
+  readTagDetails(source: Document, pageUrl: string) {
+    if (source.querySelector('#post-sections')) return readTagDetails(source, pageUrl);
+  }
+
+  getTagDetails(tags: string, signal: AbortSignal) {
+    return fetchTagDetails(this.getPostsPageUrl(tags), signal);
   }
 
   createFavorite(postId: string): Promise<void> {

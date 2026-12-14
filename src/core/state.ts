@@ -107,6 +107,7 @@ export interface AppState {
   started: boolean;
   starting: boolean;
   loadMore: (() => Promise<void>) | null;
+  updateTagDetails?: (tags: string) => void;
   requestToken: number;
   resizeRaf: number;
   layoutObserver: ResizeObserver | null;

@@ -67,8 +67,11 @@ export function renderShell(state: AppState): void {
             </div>
           </div>
           <div class="dmh-search">
+            <button class="dmh-button dmh-icon-button" id="dmh-tag-details-toggle" type="button" ${attributeMarkup('data-dmh-tooltip', '标签资料')} ${attributeMarkup('aria-label', '标签资料')} aria-expanded="false" aria-controls="dmh-tag-details-panel" disabled>${icons.info}</button>
+            <section class="dmh-search-panel" id="dmh-tag-details-panel" ${attributeMarkup('aria-label', '标签资料')} hidden></section>
             <form class="dmh-search-form" id="dmh-search">
               <input id="dmh-tags" type="search" autocomplete="off" ${attributeMarkup("placeholder", "搜索标签")} ${attributeMarkup("aria-label", "搜索标签")} aria-expanded="false" aria-controls="dmh-search-panel" value="${escapeAttr(state.tags)}">
+              <button class="dmh-button dmh-icon-button" id="dmh-search-clear" type="button" ${attributeMarkup('aria-label', '清空搜索')}>${icons.close}</button>
               <button class="dmh-button dmh-icon-button" type="submit" ${attributeMarkup("data-dmh-tooltip", "搜索")} ${attributeMarkup("aria-label", "搜索")}>${icons.search}</button>
               <div class="dmh-search-panel" id="dmh-search-panel" hidden>
                 <div class="dmh-search-library" id="dmh-search-library" hidden>

@@ -15,6 +15,17 @@ export interface AutocompleteItem {
   category: string;
 }
 
+export interface TagDetails {
+  kind: 'wiki' | 'artist';
+  url: string;
+  name: string;
+  summary: string;
+  aliases: string[];
+  related: { label: string; url: string }[];
+  links: { label: string; url: string }[];
+  accounts: { url: string; active: boolean }[];
+}
+
 export interface TagGroups {
   artist: string[];
   copyright: string[];
@@ -56,6 +67,8 @@ export interface BooruAdapter {
   getPosts(params: GetPostsParams): Promise<GetPostsResult>;
   getPostCount(tags: string): Promise<number>;
   getAutocomplete(query: string): Promise<AutocompleteItem[]>;
+  readTagDetails?(source: Document, pageUrl: string): TagDetails | null | undefined;
+  getTagDetails?(tags: string, signal: AbortSignal): Promise<TagDetails | null>;
   createFavorite(postId: string): Promise<void>;
   deleteFavorite(postId: string): Promise<void>;
   isFavorited?(postId: string): Promise<boolean>;

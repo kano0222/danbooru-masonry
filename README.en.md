@@ -20,6 +20,8 @@ Browse Danbooru with multiple image layouts, Chinese tag translations, search hi
 
 Typing a tag shows autocomplete suggestions; selecting one inserts the tag. Queries retain their original text, with Chinese translations where available. The search bar includes Hot and personal favorites shortcuts. Tags in the original site’s left sidebar also receive Chinese translations.
 
+After searching for a single tag, click **Tag details** to the left of the search field to see a summary, aliases, related tags and external links. Artist accounts are grouped by platform. The link at the top right opens the full entry. You can include `order:` and `rating:` filters. Details come from the original page when available and otherwise load on demand. Press Esc to close.
+
 ### Search History and Popular Searches
 
 Click an empty search field to view history and popular searches. Select an entry to run its complete query from page 1. Pin searches you use often, then drag the handle on the right to reorder them, or focus the handle and use arrow keys. Delete ordinary entries you no longer need.

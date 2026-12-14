@@ -1,7 +1,7 @@
 import { getLanguage, initializeLanguage, setLanguage, refreshLocalizedDom, localizeText, t } from './ui/i18n';
 import { consumeMasonryLaunchUrl, shouldSearchInCurrentTab } from './core/viewerTags';
 import type { AppState } from './core/state';
-import type { BooruAdapter } from './adapters/types';
+import type { BooruAdapter, TagDetails } from './adapters/types';
 import {
   createState,
   parseListLayout,
@@ -27,6 +27,7 @@ import {
 import { installStyles } from './ui/styles';
 import { bindViewerLayout } from './ui/viewerLayout';
 import { bindSearchLibrary } from './ui/searchLibrary';
+import { bindTagDetails } from './ui/tagDetails';
 import { fetchPopularSearches } from './api/popularSearches';
 import { applyTheme, getNextThemeMode } from './ui/theme';
 import { installLaunchButton, renderBlacklistRuleRows, renderShell } from './ui/shell';
@@ -173,9 +174,11 @@ async function startMasonry(state: AppState, options: BootOptions): Promise<void
     }
     applyTheme(state.themeMode);
     installStyles();
+    const initialTagDetails = options.standalone
+      ? undefined : state.adapter.readTagDetails?.(document, location.href);
     shellAttempted = true;
     renderShell(state);
-    bindShellEvents(state);
+    bindShellEvents(state, initialTagDetails);
     bindViewerLayout(state);
     bindScrollControls(state);
     observeMasonryLayout(state);
@@ -221,7 +224,7 @@ async function startMasonry(state: AppState, options: BootOptions): Promise<void
   }
 }
 
-function bindShellEvents(state: AppState): void {
+function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null): void {
   bindSettingsEditors(state);
   byId('dmh-show-nsfw')?.addEventListener('change', (event) => {
     const hideNsfw = !(event.target as HTMLInputElement).checked;
@@ -285,6 +288,8 @@ function bindShellEvents(state: AppState): void {
     loadPopular: () => fetchPopularSearches(state.adapter.origin),
     hidePopular: state.hidePopularSearches,
   });
+  state.updateTagDetails = bindTagDetails(state.adapter, state.tags, initialTagDetails, searchLibrary.close,
+    (tag) => state.translations.translate(tag));
   byId('dmh-language-toggle')?.addEventListener('click', () => {
     setLanguage(getLanguage() === 'en' ? 'zh-CN' : 'en');
     byId('dmh-language-toggle')?.setAttribute('aria-pressed', String(getLanguage() === 'en'));
@@ -517,6 +522,12 @@ function bindShellEvents(state: AppState): void {
   });
   const tagsInput = byId<HTMLInputElement>('dmh-tags');
   const searchForm = byId('dmh-search');
+  byId('dmh-search-clear')?.addEventListener('click', () => {
+    if (!tagsInput) return;
+    tagsInput.value = '';
+    tagsInput.focus();
+    tagsInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   // Keep logical input focus across window/tab switches, which can re-fire focus.
   let tagsInputFocused = false;
   tagsInput?.addEventListener('input', (event) => {
@@ -920,6 +931,7 @@ function initializeMasonryHistory(state: AppState, standalone = false): MasonryH
 function beginSearch(state: AppState, tags: string, page = 1): void {
   cacheCurrentSearch(state);
   resetSearch(state, tags, page);
+  state.updateTagDetails?.(state.tags);
   state.searchStartPage = page;
   state.loadedPage = page - 1;
   state.historyKey = nextHistoryKey(state);
@@ -958,6 +970,7 @@ function handleHistoryNavigation(state: AppState, event: PopStateEvent): void {
   closeAutocomplete(state);
   const snapshot = state.searchSnapshots.get(target.key);
   state.historyKey = target.key;
+  state.updateTagDetails?.(target.tags);
   if (!snapshot) {
     const fallbackPage = Math.max(1, target.viewerPage || target.loadedPage || target.startPage);
     resetSearch(state, target.tags, fallbackPage);

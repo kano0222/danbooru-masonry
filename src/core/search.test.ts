@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getFavoriteSearchTag, getRequestTags } from './search';
+import { getDetailsTag, getFavoriteSearchTag, getRequestTags } from './search';
 
 describe('favorite search shortcut', () => {
   it('uses the signed-in username', () => {
@@ -21,5 +21,15 @@ describe('NSFW request restriction', () => {
   });
   it.each(['a b', 'a or b', '( a or b ) -c', 'rating:e', 'rating:g', 'source:"a b"'])('intersects the whole query %s with General', (tags) => {
     expect(getRequestTags(tags, true)).toBe('( ' + tags + ' ) rating:g');
+  });
+});
+
+describe('tag details', () => {
+  it('accepts one literal tag alongside sorting and rating filters', () => {
+    expect(getDetailsTag(' rating:g  foo_(artist) order:score ')).toBe('foo_(artist)');
+    expect(getDetailsTag(':)')).toBe(':)');
+    for (const query of ['', 'sky clouds', 'order:rank', 'ordfav:user', '-sky', '~sky', 'sky*', 'rating:g']) {
+      expect(getDetailsTag(query)).toBe('');
+    }
   });
 });

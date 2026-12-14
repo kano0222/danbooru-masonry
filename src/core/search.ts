@@ -25,6 +25,13 @@ export function resetSearch(state: AppState, tags: string, page = 1): void {
   setText('dmh-message', '');
 }
 
+// Only offer details when the search identifies one positive, literal tag.
+export function getDetailsTag(query: string): string {
+  const terms = query.trim().split(/\s+/).filter((term) => !/^(order|rating):\S+$/i.test(term));
+  if (terms.length !== 1 || /^[-~]|^[a-z_]+:|[*"]|^[()]$/i.test(terms[0])) return '';
+  return terms[0];
+}
+
 export function getRequestTags(tags: string, hideNsfw: boolean): string {
   if (!hideNsfw) return tags;
   const query = tags.trim();

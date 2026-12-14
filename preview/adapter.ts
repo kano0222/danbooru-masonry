@@ -1,4 +1,5 @@
-import type { AutocompleteItem, BooruAdapter, GetPostsParams, Post } from '../src/adapters/types';
+import { getDetailsTag } from '../src/core/search';
+import type { AutocompleteItem, BooruAdapter, GetPostsParams, Post, TagDetails } from '../src/adapters/types';
 
 export const PAGE_SIZE = 20;
 
@@ -42,6 +43,23 @@ export class PreviewAdapter implements BooruAdapter {
 
   async getPostCount(tags: string): Promise<number> {
     return this.matchingPosts(tags).length;
+  }
+
+  async getTagDetails(tags: string): Promise<TagDetails | null> {
+    const query = getDetailsTag(tags);
+    if (query === 'hiten') {
+      return {
+        kind: 'artist', name: 'Hiten', url: 'https://danbooru.donmai.us/artists/32203',
+        summary: '', aliases: ['飛天'], related: [], links: [],
+        accounts: [{ url: 'https://x.com/HitenKei', active: true }],
+      };
+    }
+    if (query !== 'landscape') return null;
+    return {
+      kind: 'wiki', name: '', url: 'https://danbooru.donmai.us/wiki_pages/landscape',
+      summary: 'Preview entry for images that depict a landscape.',
+      aliases: ['風景'], related: [], links: [], accounts: [],
+    };
   }
 
   async getAutocomplete(query: string): Promise<AutocompleteItem[]> {

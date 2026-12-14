@@ -121,13 +121,22 @@ export function installStyles(): void {
     .dmh-loading-progress[hidden] { display: none; }
     .dmh-loading-progress-bar { width: 42%; height: 100%; background: var(--dmh-accent); transform: translateX(-110%); animation: dmh-loading-progress 1.15s ease-in-out infinite; }
     @keyframes dmh-loading-progress { 0% { transform: translateX(-110%); } 55% { transform: translateX(135%); } 100% { transform: translateX(265%); } }
-    .dmh-toolbar-content { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 588px) minmax(max-content, 1fr); align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 56px; padding: 10px 16px; overflow: visible; white-space: nowrap; }
+    .dmh-toolbar-content { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 634px) minmax(max-content, 1fr); align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 56px; padding: 10px 16px; overflow: visible; white-space: nowrap; }
     .dmh-brand { display: flex; align-items: center; justify-self: start; gap: 25px; min-width: 0; }
     #dmh-app .dmh-title, #dmh-app .dmh-title:hover, #dmh-app .dmh-title:active, #dmh-app .dmh-title:focus, #dmh-app .dmh-title:focus-visible { margin: -11px -12px; padding: 11px 12px; border: 0; border-radius: 0; outline: 0; background: transparent; color: inherit; box-shadow: none; font: inherit; font-size: 22px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer; appearance: none; -webkit-tap-highlight-color: transparent; user-select: none; }
-    .dmh-search { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, 38px); align-items: center; gap: 8px; justify-self: center; width: min(588px, 100%); min-width: 0; max-width: 588px; }
-    #dmh-app .dmh-search-form { display: grid; grid-template-columns: minmax(0, 1fr) 38px; align-items: center; gap: 4px; width: 100%; min-width: 0; border: 1px solid var(--dmh-border); border-radius: 8px; background: var(--dmh-surface-muted); }
+    .dmh-search { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr) repeat(2, 38px); align-items: center; gap: 8px; justify-self: center; width: 100%; min-width: 0; }
+    #dmh-app #dmh-tag-details-toggle:disabled { visibility: hidden; }
+    #dmh-app #dmh-tag-details-toggle svg { stroke-width: 2; }
+    #dmh-app #dmh-tags::-webkit-search-cancel-button { display: none; }
+    #dmh-app #dmh-tags:placeholder-shown ~ #dmh-search-clear { display: none; }
+    #dmh-app #dmh-search-clear { width: 28px; min-width: 28px; height: 28px; }
+    #dmh-app #dmh-search-clear svg { width: 19px; height: 19px; fill: currentColor; stroke: none; }
+    #dmh-app #dmh-tag-details-toggle::after { left: 0; transform: translateY(-4px); }
+    #dmh-app #dmh-tag-details-toggle:is(:hover, :focus-visible)::after { transform: none; }
+    #dmh-app #dmh-tag-details-toggle[aria-expanded="true"] { background: var(--dmh-accent-soft); color: var(--dmh-accent); }
+    #dmh-app .dmh-search-form { display: flex; align-items: center; width: 100%; min-width: 0; border: 1px solid var(--dmh-border); border-radius: 8px; background: var(--dmh-surface-muted); }
     #dmh-app .dmh-search-form:focus-within { border-color: var(--dmh-border-strong); }
-    #dmh-app .dmh-search input { width: 100%; min-width: 0; height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: inherit; outline: none; box-shadow: none; }
+    #dmh-app .dmh-search input { flex: 1; min-width: 0; height: 36px; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: transparent; color: inherit; outline: none; box-shadow: none; }
     #dmh-app .dmh-page-group { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--dmh-text-muted); font-size: 12px; font-weight: 700; line-height: 18px; }
     #dmh-app .dmh-page-label { margin: 0; font: inherit; user-select: none; }
     #dmh-app .dmh-page-total { margin: 0; font: inherit; white-space: nowrap; user-select: none; }
@@ -149,7 +158,13 @@ export function installStyles(): void {
     #dmh-app .dmh-search > button:disabled:hover, #dmh-app .dmh-search-form > button:disabled:hover { background: transparent; color: var(--dmh-border-strong); }
     .dmh-exit-button { flex: 0 0 auto; }
     .dmh-toolbar-actions { display: flex; align-items: center; justify-self: end; gap: 8px; min-width: 0; }
-    .dmh-status { min-width: 112px; overflow: hidden; color: var(--dmh-text-muted); font-size: 13px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+    @media (min-width: 761px) {
+      /* Keep page counts and loading text from resizing the center column. */
+      #dmh-total-pages { display: inline-block; min-width: 6ch; }
+      .dmh-toolbar-actions { justify-self: stretch; }
+      .dmh-status { flex: 1; contain: inline-size; }
+    }
+    .dmh-status { min-width: 76px; overflow: hidden; color: var(--dmh-text-muted); font-size: 13px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
     .dmh-grid { position: relative; width: calc(100% - 32px); margin: 68px 16px 12px; overflow: hidden; }
     .dmh-layout { display: block; }
     .dmh-sidebar { display: none; }
@@ -316,10 +331,26 @@ export function installStyles(): void {
     #dmh-app .dmh-template-reset:focus-visible { outline: 2px solid var(--dmh-focus-ring); outline-offset: 2px; }
     .dmh-snackbar { position: fixed; top: 72px; left: 50%; z-index: 220; max-width: min(520px, calc(100vw - 32px)); padding: 10px 18px; border: 1px solid var(--dmh-snackbar-border); border-radius: 4px; background: var(--dmh-snackbar-bg); color: #fff; font-size: 14px; line-height: 1.45; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px var(--dmh-shadow-strong); opacity: 0; pointer-events: none; transform: translate(-50%, -12px); transition: opacity .18s ease, transform .18s ease; }
     .dmh-snackbar.dmh-open { opacity: 1; transform: translate(-50%, 0); }
-    #dmh-app .dmh-search-panel { position: absolute; top: 42px; left: 0; z-index: 20; width: min(496px, 100%); max-height: min(720px, calc(100dvh - 150px)); overflow: auto; scrollbar-width: none; padding: 14px; border: 1px solid var(--dmh-border); border-radius: 8px; background: var(--dmh-surface); box-shadow: 0 8px 24px var(--dmh-shadow); white-space: normal; }
+    #dmh-app .dmh-search-panel { position: absolute; grid-column: 2 / -1; top: 42px; left: 0; z-index: 20; width: min(496px, 100%); max-height: min(720px, calc(100dvh - 150px)); overflow: auto; scrollbar-width: none; padding: 14px; border: 1px solid var(--dmh-border); border-radius: 8px; background: var(--dmh-surface); box-shadow: 0 8px 24px var(--dmh-shadow); white-space: normal; }
     #dmh-app .dmh-search-panel::-webkit-scrollbar { display: none; }
     #dmh-app .dmh-search-panel[hidden], #dmh-app #dmh-search-library[hidden], #dmh-app #dmh-search-popular[hidden], #dmh-app #dmh-ac[hidden] { display: none; }
     #dmh-app .dmh-search-panel h3 { margin: 0 0 12px; color: var(--dmh-text); font-size: 14px; font-weight: 500; }
+    #dmh-app #dmh-tag-details-toggle[aria-expanded="true"]::after { display: none; }
+    #dmh-app #dmh-tag-details-panel { max-height: min(380px, 45dvh); scrollbar-width: thin; overscroll-behavior: contain; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; color: var(--dmh-text-muted); }
+    #dmh-app #dmh-tag-details-panel::-webkit-scrollbar { display: initial; }
+    #dmh-app #dmh-tag-details-panel h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; }
+    #dmh-app #dmh-tag-details-panel h3 > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+    #dmh-app #dmh-tag-details-panel small { color: var(--dmh-text-muted); font-size: 12px; font-weight: 400; }
+    #dmh-app #dmh-tag-details-panel p { margin: 8px 0 0; white-space: pre-line; text-wrap: pretty; }
+    #dmh-app #dmh-tag-details-panel section { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-top: 16px; font-size: 12px; line-height: 1.75; }
+    #dmh-app #dmh-tag-details-panel h4 { flex-basis: 100%; margin: 0; font-size: 13px; font-weight: 500; color: var(--dmh-text); }
+    #dmh-app #dmh-tag-details-panel a { max-width: 100%; min-height: 24px; line-height: 2; font-size: 12px; font-weight: 400; color: color-mix(in srgb, var(--dmh-accent) 65%, var(--dmh-text-muted)); text-decoration: underline; text-decoration-color: var(--dmh-border); text-underline-offset: 3px; }
+    #dmh-app #dmh-tag-details-panel h3 a { flex: none; }
+    #dmh-app #dmh-tag-details-panel a:is(:hover, :focus-visible) { color: var(--dmh-accent); text-decoration-color: currentColor; }
+    #dmh-app #dmh-tag-details-panel a:focus-visible { outline: 2px solid var(--dmh-accent); outline-offset: 2px; }
+    #dmh-app #dmh-tag-details-panel .dmh-account-group { display: grid; grid-template-columns: min(33%, 9em) minmax(0, 1fr); column-gap: 14px; width: 100%; line-height: 2; }
+    #dmh-app #dmh-tag-details-panel .dmh-account-group > div { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+    #dmh-app #dmh-tag-details-panel .dmh-account-group small { display: inline-block; white-space: nowrap; }
     #dmh-app .dmh-search-panel button { color: inherit; cursor: pointer; font: inherit; }
     #dmh-app .dmh-search-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
     #dmh-app .dmh-search-history-heading h3 { margin: 0; }
@@ -466,7 +497,7 @@ export function installStyles(): void {
     @media (max-width: 980px) { .dmh-title { display: none; } .dmh-brand { gap: 0; } }
     @media (max-width: 760px) { .dmh-settings-panel { width: min(480px, calc(100vw - 24px)); } .dmh-settings-content { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; } .dmh-settings-group-masonry { grid-row: auto; } }
     @media (max-width: 380px) { #dmh-app .dmh-brand .dmh-page-label { display: none; } .dmh-settings-group { padding: 10px; } .dmh-settings-group .dmh-setting-row:has(select) { flex-direction: column; align-items: stretch; gap: 8px; } .dmh-settings-group .dmh-setting-row:has(select) .dmh-setting-copy { flex-basis: auto; } .dmh-settings-group .dmh-setting-select { width: 100%; } }
-    @media (max-width: 760px) { .dmh-toolbar-content { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding: 8px 10px; } .dmh-search { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; width: 100%; max-width: none; } .dmh-status { display: none; } .dmh-grid { margin-top: 108px; } #dmh-app .dmh-back-to-top { right: 16px; bottom: 16px; width: 40px; height: 40px; } .dmh-viewer-info { max-width: calc(100vw - 96px); max-height: calc(100vh - 104px); font-size: 12px; } .dmh-viewer-actions { flex-wrap: wrap; max-width: calc(100vw - 120px); } .dmh-viewer-button { width: 34px; height: 34px; } .dmh-viewer-button svg { width: 19px; height: 19px; } .dmh-viewer-nav { width: 50px; height: 50px; font-size: 26px; } .dmh-viewer-prev { left: 12px; } .dmh-viewer-next { right: 12px; } }
+    @media (max-width: 760px) { .dmh-toolbar-content { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding: 8px 10px; } .dmh-search { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; } .dmh-status { display: none; } .dmh-grid { margin-top: 108px; } #dmh-app .dmh-back-to-top { right: 16px; bottom: 16px; width: 40px; height: 40px; } .dmh-viewer-info { max-width: calc(100vw - 96px); max-height: calc(100vh - 104px); font-size: 12px; } .dmh-viewer-actions { flex-wrap: wrap; max-width: calc(100vw - 120px); } .dmh-viewer-button { width: 34px; height: 34px; } .dmh-viewer-button svg { width: 19px; height: 19px; } .dmh-viewer-nav { width: 50px; height: 50px; font-size: 26px; } .dmh-viewer-prev { left: 12px; } .dmh-viewer-next { right: 12px; } }
     @media (max-width: 760px) {
       .dmh-viewer[data-toolbar-position="bottom"] { --dmh-info-width: min(360px, calc(100vw - 124px)); }
       .dmh-viewer[data-toolbar-position="bottom"] .dmh-viewer-info { max-width: var(--dmh-info-width); max-height: calc(50dvh - 64px); }

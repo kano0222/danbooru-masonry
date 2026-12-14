@@ -102,10 +102,12 @@ describe('search shortcuts', () => {
     expect(html).toContain('aria-label="总页数">/ <span id="dmh-total-pages">…</span>');
   });
 
-  it('keeps original shortcuts outside the shared search panel without new toolbar actions', () => {
+  it('places the disabled details shortcut before the search form and keeps clear and submit inside', () => {
     const html = renderWithUser({ currentUserId: '42', currentUserName: 'My_Name' });
+    expect(html).toMatch(/id="dmh-tag-details-toggle"[^>]*disabled>[\s\S]*id="dmh-tag-details-panel"[\s\S]*id="dmh-search"/);
     const beforePanel = html.slice(html.indexOf('id="dmh-search"'), html.indexOf('id="dmh-search-panel"'));
-    expect(beforePanel.match(/<button /g)).toHaveLength(1);
+    expect(beforePanel).toMatch(/id="dmh-tags"[\s\S]*id="dmh-search-clear" type="button"[\s\S]*type="submit"/);
+    expect(beforePanel.match(/<button /g)).toHaveLength(2);
     expect(html).not.toContain('dmh-search-library-toggle');
     expect(html.indexOf('</form>')).toBeLessThan(html.indexOf('id="dmh-hot-search"'));
     expect(html).toMatch(/id="dmh-favorites-search"[^>]*aria-label="我的收藏"[^>]*><svg/);
