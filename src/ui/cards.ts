@@ -1,7 +1,7 @@
 import { t, attributeMarkup } from './i18n';
 import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
-import { scheduleLayoutMasonry } from '../core/masonry';
+import { invalidateLayout, isVirtualized, scheduleLayoutMasonry } from '../core/masonry';
 import { downloadPost } from '../core/viewer';
 import { getPostThumbnailUrl } from '../core/postImage';
 import { escapeAttr, escapeHtml } from '../utils/escape';
@@ -14,8 +14,11 @@ export function renderPosts(
   startIndex: number,
   onOpen: (index: number) => void,
 ): void {
+  // A new search or rebuilt list replaces existing posts; don't reuse the old layout cache.
+  if (startIndex === 0) invalidateLayout(state);
   state.renderLayoutCards = (indices) => reconcileCards(state, indices, onOpen);
-  if (state.listLayout === 'virtual') return;
+  // Large lists let layoutMasonry mount only cards near the viewport.
+  if (isVirtualized(state)) return;
   appendCards(state, posts, startIndex, onOpen);
 }
 
@@ -26,17 +29,30 @@ function reconcileCards(state: AppState, indices: number[], onOpen: (index: numb
   const existing = new Set<number>();
   for (const card of grid.querySelectorAll<HTMLElement>('.dmh-card')) {
     const index = Number(card.dataset.index);
-    if (!wanted.has(index) && !card.contains(document.activeElement)) card.remove();
-    else existing.add(index);
+    if (!wanted.has(index) && !card.contains(document.activeElement)) {
+      // Drop the thumbnail URL so the browser can release off-screen decoded images.
+      const image = card.querySelector<HTMLImageElement>('img');
+      if (image) {
+        image.removeAttribute('src');
+        image.removeAttribute('srcset');
+      }
+      card.remove();
+    } else {
+      existing.add(index);
+    }
   }
   for (const index of indices) {
     if (!existing.has(index) && state.posts[index]) appendCards(state, [state.posts[index]], index, onOpen);
   }
   // Keep keyboard navigation in post order after scrolling back or leaving virtual mode.
+  const activeElement = document.activeElement;
   const cards = Array.from(grid.querySelectorAll<HTMLElement>('.dmh-card'));
   const ordered = [...cards].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
   ordered.forEach((card, index) => {
-    if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] ?? null);
+    // Moving the focused card would make it lose keyboard focus.
+    if (grid.children[index] !== card && !(activeElement && card.contains(activeElement))) {
+      grid.insertBefore(card, grid.children[index] ?? null);
+    }
   });
 }
 
@@ -56,7 +72,7 @@ function appendCards(
     card.dataset.id = post.id;
     card.dataset.index = String(postIndex);
     card.innerHTML = `
-      <img loading="lazy" alt="" src="${escapeAttr(getPostThumbnailUrl(post))}">
+      <img loading="lazy" decoding="async" alt="" src="${escapeAttr(getPostThumbnailUrl(post))}">
       <div class="dmh-card-error" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10,6 C10,4.8954305 10.8954305,4 12,4 C13.1045695,4 14,4.8954305 14,6 L14,12.5 C14,13.6045695 13.1045695,14.5 12,14.5 C10.8954305,14.5 10,13.6045695 10,12.5 L10,6 Z M12,20 C10.7573593,20 9.75,18.9926407 9.75,17.75 C9.75,16.5073593 10.7573593,15.5 12,15.5 C13.2426407,15.5 14.25,16.5073593 14.25,17.75 C14.25,18.9926407 13.2426407,20 12,20 Z"></path></svg>
         <span data-i18n="加载失败">${t("加载失败")}</span>
@@ -91,6 +107,7 @@ function appendCards(
         post.width = image.naturalWidth;
         post.height = image.naturalHeight;
         post.aspectRatio = post.width / post.height;
+        invalidateLayout(state);
         scheduleLayoutMasonry(state);
       }
     });

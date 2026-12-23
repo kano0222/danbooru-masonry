@@ -4,6 +4,8 @@ export const LOAD_OFFSET_PX = 900;
 export const CARD_WIDTH = 220;
 export const DEFAULT_CARD_WIDTH = 280;
 export const CARD_GAP = 12;
+/** Above this count only cards near the viewport are mounted; thousands of DOM nodes would slow the page. */
+export const AUTO_VIRTUAL_THRESHOLD = 800;
 const MAX_CARD_HEIGHT_RATIO = 2;
 export const LAYOUT_OPTIONS = [
   { key: 'masonry', label: '瀑布流' },
@@ -80,17 +82,51 @@ export function calculateLayout(
   });
 }
 
-const positionsByState = new WeakMap<AppState, CardPosition[]>();
+interface LayoutSnapshot {
+  signature: string;
+  positions: CardPosition[];
+  count: number;
+}
+
+const layoutSnapshots = new WeakMap<AppState, LayoutSnapshot>();
 const virtualFrames = new WeakMap<AppState, number>();
+
+/** Large lists mount virtually automatically; the explicit virtual layout always does. */
+export function isVirtualized(state: AppState): boolean {
+  return state.listLayout === 'virtual' || state.posts.length > AUTO_VIRTUAL_THRESHOLD;
+}
+
+/** Discard the cached layout when post dimensions or layout inputs change; next layout recalculates all. */
+export function invalidateLayout(state: AppState): void {
+  layoutSnapshots.delete(state);
+}
 
 export function layoutMasonry(state: AppState): void {
   const grid = document.getElementById('dmh-grid');
   if (!grid) return;
-  const positions = calculateLayout(state.posts, grid.clientWidth, state.cardWidth, state.listLayout);
-  positionsByState.set(state, positions);
+  const width = grid.clientWidth;
+  const signature = `${state.listLayout}|${width}|${state.cardWidth}`;
+  const previous = layoutSnapshots.get(state);
+  const reusable = Boolean(
+    previous && previous.signature === signature && previous.count === state.posts.length,
+  );
+  const positions = reusable && previous
+    ? previous.positions
+    : calculateLayout(state.posts, width, state.cardWidth, state.listLayout);
+  // Only appended posts need their coordinates written; width, layout or card-size changes recalculate all.
+  const fromIndex = reusable
+    ? positions.length
+    : previous && previous.signature === signature && previous.count < state.posts.length &&
+        state.listLayout !== 'justified'
+      ? previous.count
+      : 0;
+  layoutSnapshots.set(state, { signature, positions, count: state.posts.length });
   grid.dataset.layout = state.listLayout;
-  grid.style.height = `${positions.reduce((bottom, item) => Math.max(bottom, item.top + item.height + CARD_GAP), 0)}px`;
-  updateLayoutCards(state, grid, positions);
+  const virtualized = isVirtualized(state);
+  grid.dataset.virtualized = String(virtualized);
+  const height = `${positions.reduce((bottom, item) => Math.max(bottom, item.top + item.height + CARD_GAP), 0)}px`;
+  if (grid.style.height !== height) grid.style.height = height;
+  updateLayoutCards(state, grid, positions, fromIndex, virtualized);
 }
 
 export function getVisibleCardIndices(positions: CardPosition[], top: number, height: number): number[] {
@@ -101,12 +137,28 @@ export function getVisibleCardIndices(positions: CardPosition[], top: number, he
   return indices;
 }
 
-function updateLayoutCards(state: AppState, grid: HTMLElement, positions: CardPosition[]): void {
-  const indices = state.listLayout === 'virtual'
-    ? getVisibleCardIndices(positions, -grid.getBoundingClientRect().top, window.innerHeight)
-    : positions.map((_, index) => index);
-  state.renderLayoutCards?.(indices);
-  for (const card of grid.querySelectorAll<HTMLElement>('.dmh-card')) {
+function updateLayoutCards(
+  state: AppState,
+  grid: HTMLElement,
+  positions: CardPosition[],
+  fromIndex: number,
+  virtualized: boolean,
+): void {
+  if (virtualized) {
+    const indices = getVisibleCardIndices(
+      positions,
+      -grid.getBoundingClientRect().top,
+      window.innerHeight,
+    );
+    state.renderLayoutCards?.(indices);
+  } else if (fromIndex === 0) {
+    // Leaving virtual layout requires remounting cards that existed only in state.
+    state.renderLayoutCards?.(positions.map((_, index) => index));
+  }
+  const cards = Array.from(grid.querySelectorAll<HTMLElement>('.dmh-card')).filter(
+    (card) => virtualized || Number(card.dataset.index) >= fromIndex,
+  );
+  for (const card of cards) {
     const index = Number(card.dataset.index);
     const position = positions[index];
     if (!position) continue;
@@ -115,21 +167,26 @@ function updateLayoutCards(state: AppState, grid: HTMLElement, positions: CardPo
       'dmh-long-image',
       isCroppedLongImage(post.width, post.height, state.listLayout),
     );
-    card.style.width = `${position.width}px`;
-    card.style.left = `${position.left}px`;
-    card.style.top = `${position.top}px`;
-    card.style.height = `${position.height}px`;
+    // Coordinates rarely change while virtual scrolling; skip identical writes to avoid style recalculation.
+    const width = `${position.width}px`;
+    const left = `${position.left}px`;
+    const top = `${position.top}px`;
+    const height = `${position.height}px`;
+    if (card.style.width !== width) card.style.width = width;
+    if (card.style.left !== left) card.style.left = left;
+    if (card.style.top !== top) card.style.top = top;
+    if (card.style.height !== height) card.style.height = height;
   }
 }
 
 export function scheduleVirtualMasonry(state: AppState): void {
-  if (!state.started || state.listLayout !== 'virtual' || virtualFrames.has(state)) return;
+  if (!state.started || !isVirtualized(state) || virtualFrames.has(state)) return;
   virtualFrames.set(state, requestAnimationFrame(() => {
     virtualFrames.delete(state);
     const grid = document.getElementById('dmh-grid');
-    const positions = positionsByState.get(state);
-    if (grid && positions && state.started && state.listLayout === 'virtual') {
-      updateLayoutCards(state, grid, positions);
+    const snapshot = layoutSnapshots.get(state);
+    if (grid && snapshot && state.started && isVirtualized(state)) {
+      updateLayoutCards(state, grid, snapshot.positions, snapshot.count, true);
     }
   }));
 }
