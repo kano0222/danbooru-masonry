@@ -163,7 +163,6 @@ async function startMasonry(state: AppState, options: BootOptions): Promise<void
   }
 
   try {
-    await state.translations.load();
     if (currentUserId()) {
       await loadAccountBlacklist(state);
     } else {
@@ -288,31 +287,46 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     loadPopular: () => fetchPopularSearches(state.adapter.origin),
     hidePopular: state.hidePopularSearches,
   });
-  state.updateTagDetails = bindTagDetails(state.adapter, state.tags, initialTagDetails, searchLibrary.close,
+  const tagDetails = bindTagDetails(state.adapter, state.tags, initialTagDetails, searchLibrary.close,
     (tag) => state.translations.translate(tag));
-  byId('dmh-language-toggle')?.addEventListener('click', () => {
-    setLanguage(getLanguage() === 'en' ? 'zh-CN' : 'en');
-    byId('dmh-language-toggle')?.setAttribute('aria-pressed', String(getLanguage() === 'en'));
-    const refresh = () => {
-      const app = byId('dmh-app');
-      preserveFocus(app, () => {
-        if (app) refreshLocalizedDom(app);
-        const tagsPanel = byId('dmh-viewer-tags-list');
-        const tagsScroll = tagsPanel?.scrollTop ?? 0;
-        refreshViewerTags(state);
-        if (tagsPanel) tagsPanel.scrollTop = tagsScroll;
-        searchLibrary.refreshLanguage();
-        // Reuse autocomplete results without making another request or losing selection.
-        refreshAutocompleteLanguage(state);
+  state.updateTagDetails = tagDetails?.update;
+  const refreshTranslations = (languageChanged = false) => {
+    const app = byId('dmh-app');
+    preserveFocus(app, () => {
+      if (languageChanged && app) refreshLocalizedDom(app);
+      const tagsPanel = byId('dmh-viewer-tags-list');
+      const tagsScroll = tagsPanel?.scrollTop ?? 0;
+      refreshViewerTags(state);
+      if (tagsPanel) tagsPanel.scrollTop = tagsScroll;
+      searchLibrary.refreshLanguage();
+      tagDetails?.refreshTranslation();
+      refreshAutocompleteLanguage(state);
+      if (languageChanged) {
         for (const input of document.querySelectorAll<HTMLInputElement>('[data-download-template]')) {
           updateDownloadTemplatePreview(input, Boolean(input.validationMessage));
         }
-      });
-    };
-    refresh();
-    if (getLanguage() === 'zh-CN') {
-      void state.translations.load().then(() => { refresh(); translateOriginalPageTags(state); });
-    }
+      }
+    });
+  };
+  // Share the original page's request without delaying blacklist filtering or first paint.
+  let waitingForTranslations = false;
+  const refreshWhenLoaded = () => {
+    if (waitingForTranslations || state.translations.loaded || getLanguage() === 'en') return;
+    waitingForTranslations = true;
+    void state.translations.load().then((loaded) => {
+      waitingForTranslations = false;
+      if (!loaded || getLanguage() === 'en' || !state.started) return;
+      refreshTranslations();
+      translateOriginalPageTags(state);
+    });
+  };
+  refreshWhenLoaded();
+  byId('dmh-language-toggle')?.addEventListener('click', () => {
+    setLanguage(getLanguage() === 'en' ? 'zh-CN' : 'en');
+    byId('dmh-language-toggle')?.setAttribute('aria-pressed', String(getLanguage() === 'en'));
+    refreshTranslations(true);
+    if (state.translations.loaded) translateOriginalPageTags(state);
+    else refreshWhenLoaded();
   });
   byId('dmh-search')?.addEventListener('submit', (event) => {
     event.preventDefault();

@@ -1127,6 +1127,42 @@ describe('search error display', () => {
 });
 
 describe('account blacklist loading', () => {
+  it('waits only for account rules, then fills in delayed translations without reloading posts', async () => {
+    document.body.dataset.currentUserId = '42';
+    vi.mocked(TagTranslationStore.prototype.load).mockRestore();
+    const request = vi.fn<typeof GM_xmlhttpRequest>();
+    vi.stubGlobal('GM_xmlhttpRequest', request);
+    let resolveRules!: (rules: string) => void;
+    vi.mocked(userSettings.fetchBlacklistedTags).mockReturnValue(new Promise(resolve => { resolveRules = resolve; }));
+    vi.mocked(adapter.getPosts).mockResolvedValue({
+      posts: [normalizePost({ id: 1, file_url: '/1.jpg', tag_string: 'cat' }, adapter.origin)],
+      hasSourcePosts: true,
+    });
+    vi.mocked(adapter.getTagDetails).mockResolvedValue({
+      kind: 'wiki', name: 'old', url: '/wiki_pages/old', summary: '', aliases: [], accounts: [], links: [], related: [],
+    });
+    const started = vi.fn();
+    boot(adapter, { autoStart: true, onStarted: started });
+    expect(request).toHaveBeenCalledOnce();
+    expect(userSettings.fetchBlacklistedTags).toHaveBeenCalledOnce();
+    expect(adapter.getPosts).not.toHaveBeenCalled();
+    resolveRules('cat');
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    const state = renderedState();
+    expect(state.posts).toEqual([]);
+    expect(state.translations.loaded).toBe(false);
+    await nodes.get('dmh-tag-details-toggle')!.handlers.get('click')![0]({});
+    const panel = nodes.get('dmh-tag-details-panel')!;
+    const title = () => panel.append.mock.calls.at(-1)![0].append.mock.calls[0][0].textContent;
+    expect(title()).toBe('old');
+    request.mock.calls[0][0].onload({ status: 200, responseText: '{"old":"旧"}' });
+    await vi.waitFor(() => expect(title()).toBe('旧'));
+    expect(adapter.getTagDetails).toHaveBeenCalledOnce();
+    expect(adapter.getPosts).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+    expect(state.posts).toEqual([]);
+  });
+
   it('loads saved account rules before filtering posts without a blacklist DOM', async () => {
     document.body.dataset.currentUserId = '42';
     vi.mocked(userSettings.fetchBlacklistedTags).mockResolvedValue('cat');

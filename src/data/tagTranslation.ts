@@ -3,7 +3,7 @@ import { getLanguage } from '../ui/i18n';
 
 export const TAG_TRANSLATION_URL =
   'https://cdn.jsdelivr.net/gh/kano0222/danbooru-tag-zh@main/artifacts/ffdkj/zh-hans.min.json';
-export const TAG_TRANSLATION_TIMEOUT_MS = 2500;
+export const TAG_TRANSLATION_TIMEOUT_MS = 30_000;
 
 async function requestTranslations(): Promise<Record<string, string>> {
   if (typeof GM_xmlhttpRequest === 'function') {

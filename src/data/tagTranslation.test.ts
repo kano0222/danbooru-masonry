@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createPreviewFetch } from '../../preview/requests';
 import { setLanguage } from '../ui/i18n';
-import { TAG_TRANSLATION_TIMEOUT_MS, TAG_TRANSLATION_URL, TagTranslationStore } from './tagTranslation';
+import { TAG_TRANSLATION_URL, TagTranslationStore } from './tagTranslation';
 
 describe('tag translation store', () => {
   beforeEach(() => vi.stubGlobal('window', globalThis));
@@ -61,7 +61,7 @@ describe('tag translation store', () => {
 
     expect(request).toHaveBeenCalledOnce();
     expect(request.mock.calls[0][0]).toMatchObject({
-      method: 'GET', url: TAG_TRANSLATION_URL, timeout: TAG_TRANSLATION_TIMEOUT_MS,
+      method: 'GET', url: TAG_TRANSLATION_URL, timeout: 30_000,
       anonymous: true, headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
     });
     expect(fetchMock).not.toHaveBeenCalled();

@@ -91,7 +91,13 @@ export function bindTagDetails(
   button.addEventListener('keydown', dismiss);
   panel.addEventListener('keydown', dismiss);
 
-  return update;
+  const refreshTranslation = () => {
+    if (panel.hidden || !details) return;
+    const scroll = panel.scrollTop;
+    renderDetails(panel, details, tag, translate(tag));
+    panel.scrollTop = scroll;
+  };
+  return { update, refreshTranslation };
 }
 
 function renderDetails(panel: HTMLElement, details: TagDetails, tag: string, translated: string): void {
