@@ -389,20 +389,20 @@ describe('masonry launch and tag search', () => {
     expect(vi.mocked(history.replaceState).mock.calls.every(([entry]) => !entry.dmhBase)).toBe(true);
   });
 
-  it('provides loaded posts to the startup callback even when virtual cards are not mounted', async () => {
+  it('opens a post outside the initial viewport with the legacy virtual setting mapped to masonry', async () => {
     vi.stubGlobal('GM_getValue', (key: string, fallback: unknown) =>
       key === 'danbooru-masonry.listLayout' ? 'virtual' : fallback);
-    const posts = Array.from({ length: 20 }, (_, index) => normalizePost({ id: index + 1 }, adapter.origin));
+    const posts = Array.from({ length: 201 }, (_, index) => normalizePost({ id: index + 1 }, adapter.origin));
     vi.mocked(adapter.getPosts).mockResolvedValue({ posts, hasSourcePosts: true });
     const onStarted = vi.fn((state: AppState) => {
-      const index = state.posts.findIndex((post) => post.id === '20');
+      const index = state.posts.findIndex((post) => post.id === '201');
       showViewer(state, index);
     });
     boot(adapter, { autoStart: true, standalone: true, onStarted });
     await vi.waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
-    expect(renderedState().listLayout).toBe('virtual');
-    expect(showViewer).toHaveBeenCalledWith(renderedState(), 19);
-    expect(renderedState().viewerIndex).toBe(19);
+    expect(renderedState().listLayout).toBe('masonry');
+    expect(showViewer).toHaveBeenCalledWith(renderedState(), 200);
+    expect(renderedState().viewerIndex).toBe(200);
   });
 
   it('persists the popular-search visibility setting and applies it to the history panel', async () => {
@@ -507,7 +507,7 @@ describe('masonry launch and tag search', () => {
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
     const state = renderedState();
     const posts = state.posts;
-    for (const layout of ['grid', 'justified', 'virtual', 'masonry']) {
+    for (const layout of ['grid', 'justified', 'masonry']) {
       nodes.get('dmh-list-layout')!.handlers.get('change')!.forEach((handler) => {
         handler({ currentTarget: { value: layout } });
       });

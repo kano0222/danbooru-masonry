@@ -186,7 +186,6 @@ export function installStyles(): void {
     #dmh-grid[data-virtualized="true"] .dmh-card { transition: none; }
     .dmh-card img { display: block; width: 100%; height: 100%; object-fit: cover; background: var(--dmh-card-placeholder); pointer-events: none; }
     .dmh-card.dmh-long-image img { object-position: center top; }
-    #dmh-grid[data-layout="virtual"] .dmh-card { transition: none; }
     .dmh-card-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; background: var(--dmh-surface-muted); color: var(--dmh-text-muted); text-align: center; }
     .dmh-card-error[hidden] { display: none; }
     .dmh-card-error svg { width: 42px; height: 42px; fill: currentColor; }

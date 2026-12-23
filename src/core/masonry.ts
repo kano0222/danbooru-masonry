@@ -5,13 +5,12 @@ export const CARD_WIDTH = 220;
 export const DEFAULT_CARD_WIDTH = 280;
 export const CARD_GAP = 12;
 /** Above this count only cards near the viewport are mounted; thousands of DOM nodes would slow the page. */
-export const AUTO_VIRTUAL_THRESHOLD = 800;
+export const AUTO_VIRTUAL_THRESHOLD = 200;
 const MAX_CARD_HEIGHT_RATIO = 2;
 export const LAYOUT_OPTIONS = [
   { key: 'masonry', label: '瀑布流' },
   { key: 'grid', label: '网格' },
   { key: 'justified', label: '等高排列' },
-  { key: 'virtual', label: '虚拟瀑布流' },
 ] as const;
 export type ListLayout = (typeof LAYOUT_OPTIONS)[number]['key'];
 export const CARD_SIZE_OPTIONS = [
@@ -28,7 +27,7 @@ export interface CardPosition {
 }
 
 export function isCroppedLongImage(width: number, height: number, layout: ListLayout): boolean {
-  return (layout === 'masonry' || layout === 'virtual') && width > 0 && height > width * MAX_CARD_HEIGHT_RATIO;
+  return layout === 'masonry' && width > 0 && height > width * MAX_CARD_HEIGHT_RATIO;
 }
 
 export function calculateLayout(
@@ -91,9 +90,8 @@ interface LayoutSnapshot {
 const layoutSnapshots = new WeakMap<AppState, LayoutSnapshot>();
 const virtualFrames = new WeakMap<AppState, number>();
 
-/** Large lists mount virtually automatically; the explicit virtual layout always does. */
 export function isVirtualized(state: AppState): boolean {
-  return state.listLayout === 'virtual' || state.posts.length > AUTO_VIRTUAL_THRESHOLD;
+  return state.posts.length > AUTO_VIRTUAL_THRESHOLD;
 }
 
 /** Discard the cached layout when post dimensions or layout inputs change; next layout recalculates all. */
@@ -129,10 +127,16 @@ export function layoutMasonry(state: AppState): void {
   updateLayoutCards(state, grid, positions, fromIndex, virtualized);
 }
 
-export function getVisibleCardIndices(positions: CardPosition[], top: number, height: number): number[] {
+export function getVisibleCardIndices(
+  positions: CardPosition[], top: number, height: number, focusedIndex?: number,
+): number[] {
   const indices: number[] = [];
   positions.forEach((item, index) => {
-    if (item.top + item.height >= top - height && item.top <= top + height * 2) indices.push(index);
+    // Keep Tab and Shift+Tab adjacent even after scrolling away from the focused card.
+    const nearFocus = focusedIndex !== undefined && Math.abs(index - focusedIndex) <= 1;
+    if (nearFocus || (item.top + item.height >= top - height && item.top <= top + height * 2)) {
+      indices.push(index);
+    }
   });
   return indices;
 }
@@ -145,14 +149,16 @@ function updateLayoutCards(
   virtualized: boolean,
 ): void {
   if (virtualized) {
+    const focused = grid.querySelector<HTMLElement>('.dmh-card:focus-within');
     const indices = getVisibleCardIndices(
       positions,
       -grid.getBoundingClientRect().top,
       window.innerHeight,
+      focused ? Number(focused.dataset.index) : undefined,
     );
     state.renderLayoutCards?.(indices);
   } else if (fromIndex === 0) {
-    // Leaving virtual layout requires remounting cards that existed only in state.
+    // A shorter list may need cards that were previously off screen.
     state.renderLayoutCards?.(positions.map((_, index) => index));
   }
   const cards = Array.from(grid.querySelectorAll<HTMLElement>('.dmh-card')).filter(

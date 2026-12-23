@@ -71,7 +71,8 @@ describe('theme settings', () => {
     const html = renderWithUser({}, new Map([['danbooru-masonry.listLayout', 'justified']]));
     expect(html).toContain('for="dmh-list-layout"');
     expect(html).toContain('<option data-i18n="等高排列" value="justified" selected>等高排列</option>');
-    for (const layout of ['masonry', 'grid', 'virtual']) expect(html).toContain(`value="${layout}"`);
+    for (const layout of ['masonry', 'grid']) expect(html).toContain(`value="${layout}"`);
+    expect(html).not.toContain('value="virtual"');
   });
   it('renders a toolbar action for the saved theme', () => {
     const html = renderWithUser(

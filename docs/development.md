@@ -110,7 +110,7 @@ pnpm build
 | --- | --- | --- |
 | 设置项、默认值与持久化 | `core/state.ts`、`ui/shell.ts`、`main.ts` | 同步控件、保存行为及相关 README；不要只改显示值 |
 | 搜索、分页与历史 | `core/search.ts`、`core/searchLibrary.ts`、`ui/searchLibrary.ts`、`ui/autocomplete.ts`、`main.ts` | 区分补全填入和执行搜索；检查请求失效、总页数与历史恢复 |
-| 列表布局与卡片 | `core/masonry.ts`、`ui/cards.ts`、`ui/styles.ts` | 检查四种布局、窗口变化、虚拟列表及关闭查看器后的滚动位置 |
+| 列表布局与卡片 | `core/masonry.ts`、`ui/cards.ts`、`ui/styles.ts` | 检查三种布局、窗口变化、200 与 201 张之间的虚拟滚动切换及关闭查看器后的滚动位置 |
 | 媒体、下载及标签操作 | `core/normalizePost.ts`、`core/viewer.ts`、`core/viewerPreload.ts`、`core/viewerTags.ts`、`ui/shell.ts` | 区分缩略图、播放资源和原文件，保留视频、ugoira 及无媒体回退 |
 | 黑名单 | `core/blacklist.ts`、`api/userSettings.ts`、`main.ts` | 区分读取、过滤、草稿和账号保存；保存后需重新过滤已加载内容 |
 | 翻译、接口或站点支持 | `data/tagTranslation.ts`、`api/`、`adapters/`、`prepare.ts` | 翻译来源见 README；新增域名仅添加用户匹配不足以通过适配器选择 |

@@ -178,7 +178,6 @@ export const english: Record<string, string> = {
   '上传者 ID：{value}': 'Uploader ID: {value}',
   '网格': 'Grid',
   '等高排列': 'Justified',
-  '虚拟瀑布流': 'Virtual masonry',
   '小': 'Small',
   '中': 'Medium',
   '大': 'Large',

@@ -22,7 +22,6 @@ describe('image list layouts', () => {
       { left: 212, top: 0, width: 200, height: 100 },
       { left: 212, top: 112, width: 200, height: 200 },
     ]);
-    expect(calculateLayout(posts, 412, 200, 'virtual')).toEqual(positions);
   });
 
   it('lays out square grid cells in reading order', () => {
@@ -33,25 +32,23 @@ describe('image list layouts', () => {
     ]);
   });
 
-  it('caps long previews in both masonry layouts and places following cards below the cap', () => {
+  it('caps long masonry previews and places following cards below the cap', () => {
     const images = [
       { width: 100, height: 200 },
       { width: 100, height: 201 },
       { width: 100, height: 1333 },
       { width: 100, height: 100 },
     ];
-    for (const layout of ['masonry', 'virtual'] as const) {
-      for (const cardWidth of [120, 280]) {
-        const positions = calculateLayout(images, cardWidth, cardWidth, layout);
-        expect(positions.map((item) => item.height)).toEqual([
-          cardWidth * 2, cardWidth * 2, cardWidth * 2, cardWidth,
-        ]);
-        expect(positions[3].top).toBe(6 * cardWidth + 3 * CARD_GAP);
-      }
-      expect(images.map((post) => isCroppedLongImage(post.width, post.height, layout)))
-        .toEqual([false, true, true, false]);
-      expect(isCroppedLongImage(0, 1000, layout)).toBe(false);
+    for (const cardWidth of [120, 280]) {
+      const positions = calculateLayout(images, cardWidth, cardWidth, 'masonry');
+      expect(positions.map((item) => item.height)).toEqual([
+        cardWidth * 2, cardWidth * 2, cardWidth * 2, cardWidth,
+      ]);
+      expect(positions[3].top).toBe(6 * cardWidth + 3 * CARD_GAP);
     }
+    expect(images.map((post) => isCroppedLongImage(post.width, post.height, 'masonry')))
+      .toEqual([false, true, true, false]);
+    expect(isCroppedLongImage(0, 1000, 'masonry')).toBe(false);
   });
 
   it('preserves grid and justified geometry for long images without top-aligned cropping', () => {
@@ -76,7 +73,7 @@ describe('image list layouts', () => {
   });
 
   it('handles missing dimensions, empty lists and narrow containers', () => {
-    for (const layout of ['masonry', 'grid', 'justified', 'virtual'] as const) {
+    for (const layout of ['masonry', 'grid', 'justified'] as const) {
       expect(calculateLayout([], 400, 200, layout)).toEqual([]);
       expect(calculateLayout(posts, 0, 200, layout)).toEqual([]);
       const positions = calculateLayout([{ width: 0, height: 0 }, ...posts], 50, 200, layout);

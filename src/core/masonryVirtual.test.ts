@@ -38,6 +38,7 @@ interface GridStub {
   dataset: Record<string, string>;
   style: Record<string, string>;
   cards: CardStub[];
+  querySelector(selector: string): CardStub | null;
   querySelectorAll(selector: string): CardStub[];
   getBoundingClientRect(): { top: number };
 }
@@ -65,6 +66,7 @@ function gridStub(width: number, cards: CardStub[] = []): GridStub {
     dataset: {},
     style: {},
     cards,
+    querySelector: () => null,
     querySelectorAll: () => cards,
     getBoundingClientRect: () => ({ top: 0 }),
   };
@@ -91,10 +93,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('automatic large-list virtualization', () => {
   it('stays off at the threshold and applies to every layout above it', () => {
-    const thresholdPosts = Array.from({ length: AUTO_VIRTUAL_THRESHOLD }, () => post());
-    for (const layout of ['masonry', 'grid', 'justified', 'virtual'] as const) {
+    const thresholdPosts = Array.from({ length: 200 }, () => post());
+    for (const layout of ['masonry', 'grid', 'justified'] as const) {
       const state = stateWith([...thresholdPosts], layout);
-      expect(isVirtualized(state)).toBe(layout === 'virtual');
+      expect(isVirtualized(state)).toBe(false);
       state.posts.push(post());
       expect(isVirtualized(state)).toBe(true);
     }
@@ -122,10 +124,19 @@ describe('automatic large-list virtualization', () => {
     expect(grid.style.height).toBe(`${expectedHeight}px`);
     expect(render).toHaveBeenCalledOnce();
     const mounted = render.mock.calls[0][0] as number[];
-    expect(mounted).toContain(0);
-    expect(mounted.length).toBeGreaterThan(0);
-    expect(mounted.length).toBeLessThan(posts.length);
-    expect(Math.max(...mounted)).toBeLessThan(posts.length - 1);
+    expect(mounted).toEqual(fullLayout.flatMap((item, index) => item.top <= 1600 ? [index] : []));
+  });
+
+  it('keeps both keyboard neighbors of a distant focused card without mounting the gap', () => {
+    const state = stateWith(Array.from({ length: 201 }, () => post()));
+    const grid = gridStub(824);
+    grid.querySelector = (selector) => selector === '.dmh-card:focus-within' ? cardStub(150) : null;
+    installDom(grid);
+    const render = vi.fn();
+    state.renderLayoutCards = render;
+    layoutMasonry(state);
+    const mounted = render.mock.calls[0][0] as number[];
+    expect(mounted.filter(index => index >= 100)).toEqual([149, 150, 151]);
   });
 
   it('keeps mounting every card below the threshold', () => {
@@ -155,12 +166,16 @@ describe('automatic large-list virtualization', () => {
     const render = vi.fn();
     state.renderLayoutCards = render;
 
+    grid.getBoundingClientRect = () => ({ top: -2400 });
     scheduleVirtualMasonry(state);
 
     expect(frames).toHaveLength(1);
     frames[0](0);
     expect(render).toHaveBeenCalledOnce();
-    expect(render.mock.calls[0][0].length).toBeLessThan(posts.length);
+    const positions = calculateLayout(posts, 824, 200, 'masonry');
+    expect(render.mock.calls[0][0]).toEqual(positions.flatMap((item, index) =>
+      item.top + item.height >= 1600 && item.top <= 4000 ? [index] : [],
+    ));
   });
 
   it('does not schedule virtual card refreshes for a small regular list', () => {

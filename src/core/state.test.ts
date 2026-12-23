@@ -55,7 +55,7 @@ describe('masonry settings', () => {
     expect(parseListLayout('unknown')).toBe('masonry');
     const setValue = vi.fn();
     vi.stubGlobal('GM_setValue', setValue);
-    for (const layout of ['masonry', 'grid', 'justified', 'virtual'] as const) {
+    for (const layout of ['masonry', 'grid', 'justified'] as const) {
       stubSettings(new Map([['danbooru-masonry.listLayout', layout]]));
       expect(createState({} as BooruAdapter).listLayout).toBe(layout);
       saveListLayout(layout);

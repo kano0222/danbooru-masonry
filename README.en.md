@@ -10,8 +10,8 @@ Browse Danbooru with multiple image layouts, Chinese tag translations, search hi
 
 ### Browsing and Layouts
 
-- Choose masonry, grid, justified, or virtual masonry layouts.
-- In masonry and virtual masonry, images taller than 2:1 show a top-aligned preview capped at twice the card width. Click to view the full image in the viewer.
+- Choose masonry, grid, or justified layouts. Once the current list exceeds 200 posts, all three layouts automatically use virtual scrolling to render only cards near the viewport.
+- In masonry, images taller than 2:1 show a top-aligned preview capped at twice the card width. Click to view the full image in the viewer.
 - Load posts as you scroll or jump to a page, with adjustable thumbnail sizes.
 - Open sources and download files from thumbnails, with optional post IDs and dimensions.
 - Thumbnails and the viewer share download status on the same page. Clicking again while a post is downloading won’t start a second download.
@@ -68,7 +68,7 @@ General options save immediately; blacklist rules and download filename template
 
 - Masonry
   - Automatically enter masonry mode (enabled by default)
-  - Image list layout: masonry, grid, justified, or virtual masonry (default: masonry)
+  - Image list layout: masonry (default), grid, or justified. Saved virtual masonry preferences now use masonry.
   - Thumbnail size: small / medium / large (default: large)
   - Show NSFW (enabled by default)
   - Show thumbnail action buttons (enabled by default)

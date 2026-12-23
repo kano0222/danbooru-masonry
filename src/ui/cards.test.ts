@@ -4,6 +4,7 @@ import type { AppState } from '../core/state';
 import { renderPosts } from './cards';
 
 interface CardStub {
+  button: object;
   dataset: { index: string };
   removed: boolean;
   attributes: Record<string, string>;
@@ -30,6 +31,7 @@ interface DocumentStub {
 
 function cardStub(index: number): CardStub {
   const card: CardStub = {
+    button: {},
     dataset: { index: String(index) },
     removed: false,
     attributes: {
@@ -50,7 +52,7 @@ function cardStub(index: number): CardStub {
       delete card.attributes[name];
     },
   };
-  card.contains = (node: unknown) => node === card;
+  card.contains = (node: unknown) => node === card || node === card.button;
   card.querySelector = (selector: string) => (selector === 'img' ? card.image : null);
   return card;
 }
@@ -86,12 +88,12 @@ function installDocument(grid: GridStub, activeElement: unknown = null): Documen
 }
 
 function virtualState(): AppState {
-  const posts = Array.from({ length: 3 }, (_, index) =>
+  const posts = Array.from({ length: 201 }, (_, index) =>
     ({ id: String(index), width: 200, height: 200 }) as Post,
   );
   return {
     posts,
-    listLayout: 'virtual',
+    listLayout: 'masonry',
     started: true,
     renderLayoutCards: null,
   } as unknown as AppState;
@@ -101,21 +103,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('card reconciliation for virtualized lists', () => {
   it('defers card creation to layoutMasonry for automatically virtualized lists', () => {
-    const posts = Array.from({ length: 801 }, (_, index) =>
-      ({ id: String(index), width: 200, height: 200 }) as Post,
-    );
-    const state = {
-      posts,
-      listLayout: 'masonry',
-      started: true,
-      renderLayoutCards: null,
-    } as unknown as AppState;
+    const state = virtualState();
     const createElement = vi.fn(() => {
       throw new Error('Cards should be mounted by layoutMasonry for a large list.');
     });
     vi.stubGlobal('document', { createElement });
 
-    renderPosts(state, posts, 0, vi.fn());
+    renderPosts(state, state.posts, 0, vi.fn());
 
     expect(createElement).not.toHaveBeenCalled();
     expect(state.renderLayoutCards).toBeTypeOf('function');
@@ -144,7 +138,7 @@ describe('card reconciliation for virtualized lists', () => {
     renderPosts(state, state.posts, 0, vi.fn());
     const cards = [0, 1, 2].map(cardStub);
     const grid = gridStub(cards);
-    const documentStub = installDocument(grid, cards[1]);
+    const documentStub = installDocument(grid, cards[1].button);
 
     state.renderLayoutCards!([0]);
 
@@ -166,7 +160,7 @@ describe('card reconciliation for virtualized lists', () => {
     renderPosts(state, state.posts, 0, vi.fn());
     const cards = [0, 1].map(cardStub);
     const grid = gridStub([cards[1], cards[0]]);
-    const documentStub = installDocument(grid, cards[0]);
+    const documentStub = installDocument(grid, cards[0].button);
 
     state.renderLayoutCards!([0, 1]);
     expect(grid.children.map((card) => card.dataset.index)).toEqual(['1', '0']);
