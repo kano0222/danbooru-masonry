@@ -232,10 +232,6 @@ export function installStyles(): void {
     .dmh-download-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
     .dmh-download-progress { display: flex; flex-direction: column; gap: 6px; }
     .dmh-download-manager progress { width: 100%; accent-color: var(--dmh-accent); }
-    .dmh-download-manager progress[hidden] { display: none; }
-    .dmh-download-activity { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--dmh-border-subtle); border-radius: 8px; background: var(--dmh-surface-muted); }
-    .dmh-download-activity[hidden] { display: none; }
-    .dmh-download-activity-label { overflow-wrap: anywhere; }
     .dmh-download-failure-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
     .dmh-download-status { color: var(--dmh-text-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
     #dmh-app .dmh-download-manager .dmh-template-reset:disabled, #dmh-app .dmh-download-manager .dmh-template-reset:disabled:hover { border-color: var(--dmh-border); background: var(--dmh-surface-muted); color: var(--dmh-text-strong); opacity: .55; cursor: not-allowed; }

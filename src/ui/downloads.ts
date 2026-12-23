@@ -1,16 +1,12 @@
 import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
-import { downloads, type DownloadProgress } from '../core/downloads';
+import { downloads } from '../core/downloads';
 import { buildDownloadFilename, openPostInViewer, showSnackbar } from '../core/viewer';
 import { isHttpUrl } from '../utils/url';
 import { escapeHtml } from '../utils/escape';
 import { icons } from './icons';
 import { attributeMarkup, textMarkup, localizeText, localizeAttribute, getLanguage, t } from './i18n';
-import {
-  downloadProgressPercent,
-  formatDownloadBytes,
-  refreshDownloadButtons,
-} from './downloadButtons';
+import { refreshDownloadButtons } from './downloadButtons';
 import { renderUgoiraSettings } from './ugoiraSettings';
 
 export const selectedDownloadIds = new Set<string>();
@@ -54,11 +50,6 @@ export function renderDownloadPanel(state?: AppState): string {
             <button class="dmh-blacklist-save" id="dmh-batch-selected" type="button">${textMarkup('下载已选')}</button>
             <button class="dmh-blacklist-save" id="dmh-batch-loaded" type="button">${textMarkup('下载已加载')}</button>
             <button class="dmh-template-reset" id="dmh-batch-stop" type="button">${textMarkup('停止队列')}</button>
-          </div>
-          <div class="dmh-download-activity" id="dmh-download-activity" hidden>
-            <p class="dmh-setting-label dmh-download-activity-label" id="dmh-download-activity-label"></p>
-            <progress id="dmh-download-progress" max="100" value="0" ${attributeMarkup('aria-label', '下载进度')}></progress>
-            <p class="dmh-setting-help dmh-download-status" id="dmh-download-activity-detail"></p>
           </div>
           <div class="dmh-download-progress">
             <p class="dmh-setting-help dmh-download-status" id="dmh-batch-status" role="status" aria-live="polite"></p>
@@ -107,33 +98,6 @@ export function renderDownloadPanel(state?: AppState): string {
 
 function eligiblePosts(state: AppState): Post[] {
   return state.posts.filter(post => isHttpUrl(post.fileUrl || post.viewerUrl));
-}
-
-function describeDownloadActivity(progress: DownloadProgress): { label: string; detail: string } {
-  const phase = progress.phase === 'converting'
-    ? t('动图转换中')
-    : progress.phase === 'saving'
-      ? t('正在保存文件')
-      : t('正在下载');
-  const label = `${phase} · #${progress.postId}${progress.filename ? ` · ${progress.filename}` : ''}`;
-  const percent = downloadProgressPercent(progress);
-  if (progress.phase === 'converting') {
-    return { label, detail: percent === null ? t('动图转换中...') : `${percent}%` };
-  }
-  if (progress.phase === 'saving') return { label, detail: t('正在保存文件...') };
-  if (percent !== null) {
-    return {
-      label,
-      detail: `${formatDownloadBytes(progress.loaded)} / ${formatDownloadBytes(progress.total)} · ${percent}%`,
-    };
-  }
-  if (progress.loaded > 0) {
-    return {
-      label,
-      detail: t(`已接收 ${formatDownloadBytes(progress.loaded)}，总大小未知`),
-    };
-  }
-  return { label, detail: t('未提供下载进度，请查看浏览器下载栏。') };
 }
 
 export function toggleDownloadSelection(id: string): void {
@@ -291,28 +255,6 @@ export function bindDownloadPanel(state: AppState): void {
       const button = get<HTMLButtonElement>(id);
       if (button) button.disabled = downloads.batch.running;
     }
-    const activeProgress = downloads.activeProgress();
-    const currentTransfer = activeProgress.at(-1);
-    const activity = get('dmh-download-activity');
-    if (activity) {
-      activity.hidden = !currentTransfer;
-      if (currentTransfer) {
-        const text = describeDownloadActivity(currentTransfer);
-        const label = get('dmh-download-activity-label');
-        const detail = get('dmh-download-activity-detail');
-        if (label) label.textContent = text.label;
-        if (detail) detail.textContent = text.detail;
-        const transferProgress = get<HTMLProgressElement>('dmh-download-progress');
-        if (transferProgress) {
-          const percent = downloadProgressPercent(currentTransfer);
-          if (percent === null) transferProgress.removeAttribute('value');
-          else {
-            transferProgress.max = 100;
-            transferProgress.value = percent;
-          }
-        }
-      }
-    }
     const batch = downloads.batch;
     const status = get('dmh-batch-status');
     const processed = batch.completed + batch.skipped + batch.failed + batch.ignored;
@@ -323,11 +265,7 @@ export function bindDownloadPanel(state: AppState): void {
         : t('尚无下载任务');
     }
     const progress = get<HTMLProgressElement>('dmh-batch-progress');
-    if (progress) {
-      progress.hidden = batch.total === 0;
-      progress.max = batch.total || 1;
-      progress.value = processed;
-    }
+    if (progress) { progress.max = batch.total || 1; progress.value = processed; }
     const warning = get('dmh-download-error');
     if (warning && downloads.persistenceError) warning.textContent = t(downloads.persistenceError);
     if (!historyDirty) return;
@@ -446,8 +384,7 @@ export function bindDownloadPanel(state: AppState): void {
     // 卡片和查看器的状态同步不依赖管理弹窗，也不等待下一帧。
     if (change) refreshDownloadButtons('postId' in change ? change.postId : undefined);
     if (change?.history) historyDirty = true;
-    const progressOnly = Boolean(change && 'progress' in change && change.progress);
-    if (!progressOnly) failuresDirty = true;
+    failuresDirty = true;
     updateFailureBadge();
     if (!dialog.open) return;
     if (typeof requestAnimationFrame !== 'function') {

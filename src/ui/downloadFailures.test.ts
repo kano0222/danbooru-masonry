@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppState } from '../core/state';
 import type { Post } from '../adapters/types';
-import { downloads, type DownloadProgress } from '../core/downloads';
+import { downloads } from '../core/downloads';
 import { openPostInViewer } from '../core/viewer';
 import { bindDownloadPanel, renderDownloadPanel } from './downloads';
 
@@ -18,8 +18,6 @@ class FakeElement {
   textContent = '';
   dataset: Record<string, string> = {};
   tabIndex = -1;
-  value: string | number = '';
-  max: string | number = 1;
   attributes = new Map<string, string>();
   handlers = new Map<string, Set<(event: any) => void>>();
   children: FakeElement[] = [];
@@ -57,11 +55,6 @@ interface Harness {
   failureList: FakeElement;
   failureMore: FakeElement;
   historyList: FakeElement;
-  activity: FakeElement;
-  activityLabel: FakeElement;
-  activityDetail: FakeElement;
-  transferProgress: FakeElement;
-  batchProgress: FakeElement;
   batchStatus: FakeElement;
   tabs: FakeElement[];
   panes: FakeElement[];
@@ -78,12 +71,6 @@ function setup(): Harness {
   const failureList = make('dmh-download-failure-list');
   const failureMore = make('dmh-download-failures-more');
   const historyList = make('dmh-download-history');
-  const activity = make('dmh-download-activity');
-  activity.hidden = true;
-  const activityLabel = make('dmh-download-activity-label');
-  const activityDetail = make('dmh-download-activity-detail');
-  const transferProgress = make('dmh-download-progress');
-  const batchProgress = make('dmh-batch-progress');
   const batchStatus = make('dmh-batch-status');
   const tabs = ['manager', 'history', 'ugoira'].map(name => {
     const tab = make(`dmh-download-tab-${name}`);
@@ -128,11 +115,6 @@ function setup(): Harness {
     failureList,
     failureMore,
     historyList,
-    activity,
-    activityLabel,
-    activityDetail,
-    transferProgress,
-    batchProgress,
     batchStatus,
     tabs,
     panes,
@@ -460,64 +442,6 @@ it('opens a download history post in the viewer and keeps modifier clicks native
   harness.historyList.fire('click', middle);
   expect(middle.preventDefault).not.toHaveBeenCalled();
   expect(openPostInViewer).not.toHaveBeenCalled();
-});
-
-it('shows current transfer progress with determinate and indeterminate states', async () => {
-  const harness = setup();
-  unsubscribers.push(harness.unsub);
-  const progress = vi.spyOn(downloads, 'activeProgress');
-  const downloading: DownloadProgress = {
-    postId: '42',
-    filename: '42.mp4',
-    phase: 'downloading',
-    loaded: 5 * 1024 * 1024,
-    total: 10 * 1024 * 1024,
-    lengthComputable: true,
-    conversionProgress: null,
-  };
-  progress.mockReturnValue([downloading]);
-  await flush();
-  harness.opener.fire('click');
-
-  expect(harness.activity.hidden).toBe(false);
-  expect(harness.activityLabel.textContent).toContain('正在下载 · #42 · 42.mp4');
-  expect(harness.activityDetail.textContent).toBe('5.0 MB / 10.0 MB · 50%');
-  expect(harness.transferProgress.value).toBe(50);
-
-  progress.mockReturnValue([{
-    ...downloading,
-    phase: 'saving',
-    loaded: 0,
-    total: 0,
-  }]);
-  harness.opener.fire('click');
-  expect(harness.activityLabel.textContent).toContain('正在保存文件 · #42');
-  expect(harness.activityDetail.textContent).toBe('正在保存文件...');
-  expect(harness.transferProgress.hasAttribute('value')).toBe(false);
-
-  progress.mockReturnValue([{
-    ...downloading,
-    phase: 'converting',
-    conversionProgress: 42,
-  }]);
-  harness.opener.fire('click');
-  expect(harness.activityLabel.textContent).toContain('动图转换中 · #42');
-  expect(harness.activityDetail.textContent).toBe('42%');
-  expect(harness.transferProgress.value).toBe(42);
-
-  progress.mockReturnValue([{
-    ...downloading,
-    loaded: 0,
-    total: 0,
-    lengthComputable: false,
-  }]);
-  harness.opener.fire('click');
-  expect(harness.activityDetail.textContent).toBe('未提供下载进度，请查看浏览器下载栏。');
-  expect(harness.transferProgress.hasAttribute('value')).toBe(false);
-
-  progress.mockReturnValue([]);
-  harness.opener.fire('click');
-  expect(harness.activity.hidden).toBe(true);
 });
 
 it('shows ignored failures in the batch summary', async () => {

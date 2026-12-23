@@ -39,20 +39,6 @@ export interface BatchProgress {
   stopping: boolean;
 }
 
-export type DownloadPhase = 'downloading' | 'converting' | 'saving';
-
-/** 当前进行中任务的进度；字节进度取决于脚本管理器是否派发 progress 事件。 */
-export interface DownloadProgress {
-  postId: string;
-  filename: string;
-  phase: DownloadPhase;
-  loaded: number;
-  total: number;
-  lengthComputable: boolean;
-  /** 转换器报告的 0-100；不支持回报进度的格式为 null。 */
-  conversionProgress: number | null;
-}
-
 export interface DownloadBatchItem {
   post: Post;
   filename: string | (() => string);
@@ -99,12 +85,6 @@ interface GmXmlHttpResponse {
   response?: unknown;
 }
 
-interface GmProgressEvent {
-  loaded?: unknown;
-  total?: unknown;
-  lengthComputable?: unknown;
-}
-
 interface GmXmlHttpRequestDetails {
   method: 'GET';
   url: string;
@@ -112,7 +92,6 @@ interface GmXmlHttpRequestDetails {
   anonymous?: boolean;
   headers?: Record<string, string>;
   responseType?: string;
-  onprogress?: (event: GmProgressEvent) => void;
   onload?: (response: GmXmlHttpResponse) => void;
   onerror?: (error?: unknown) => void;
   ontimeout?: () => void;
@@ -125,7 +104,6 @@ interface GmDownloadDetails {
   url: string;
   name?: string;
   saveAs?: boolean;
-  onprogress?: (event: GmProgressEvent) => void;
   onload?: () => void;
   onerror?: (error?: unknown) => void;
   ontimeout?: () => void;
@@ -191,10 +169,7 @@ function runGmRequest<T>(start: (resolve: (value: T) => void, reject: (error: Er
   });
 }
 
-type DownloadChange =
-  | { postId: string; history?: boolean; progress?: boolean }
-  | { history: true }
-  | undefined;
+type DownloadChange = { postId: string; history?: boolean } | { history: true } | undefined;
 const HISTORY_CHANNEL = 'danbooru-masonry.downloads';
 const DB_NAME = 'danbooru-masonry';
 const DB_VERSION = 1;
@@ -361,7 +336,6 @@ export class DownloadManager {
   private readonly options: DownloadManagerOptions;
   private readonly listeners = new Set<(change: DownloadChange) => void>();
   private readonly inFlight = new Map<string, Promise<'downloaded' | 'skipped'>>();
-  private readonly progressById = new Map<string, DownloadProgress>();
   private readonly batchItemStates = new Map<
     string,
     'pending' | 'completed' | 'skipped' | 'failed' | 'ignored'
@@ -446,67 +420,6 @@ export class DownloadManager {
 
   isDownloading(id: string): boolean {
     return this.inFlight.has(normalizeId(id));
-  }
-
-  progressFor(id: string): DownloadProgress | undefined {
-    const progress = this.progressById.get(normalizeId(id));
-    return progress ? { ...progress } : undefined;
-  }
-
-  activeProgress(): DownloadProgress[] {
-    return [...this.progressById.values()].map((progress) => ({ ...progress }));
-  }
-
-  private setProgressFilename(id: string, filename: string): void {
-    const progress = this.progressById.get(id);
-    if (!progress || !filename || progress.filename === filename) return;
-    progress.filename = filename;
-    this.notify({ postId: id, progress: true });
-  }
-
-  private setProgressPhase(id: string, phase: DownloadPhase): void {
-    const progress = this.progressById.get(id);
-    if (!progress || progress.phase === phase) return;
-    progress.phase = phase;
-    progress.conversionProgress = null;
-    if (phase === 'downloading' || phase === 'converting') {
-      progress.loaded = 0;
-      progress.total = 0;
-      progress.lengthComputable = false;
-    }
-    this.notify({ postId: id, progress: true });
-  }
-
-  private reportDownloadProgress(id: string, event: GmProgressEvent | null | undefined): void {
-    const progress = this.progressById.get(id);
-    if (!progress || !event) return;
-    const loaded =
-      typeof event.loaded === 'number' && Number.isFinite(event.loaded) && event.loaded >= 0
-        ? event.loaded
-        : progress.loaded;
-    const total =
-      typeof event.total === 'number' && Number.isFinite(event.total) && event.total > 0
-        ? event.total
-        : progress.total;
-    const lengthComputable = event.lengthComputable === true || total > 0;
-    if (
-      loaded === progress.loaded
-      && total === progress.total
-      && lengthComputable === progress.lengthComputable
-    ) return;
-    progress.loaded = loaded;
-    progress.total = total;
-    progress.lengthComputable = lengthComputable;
-    this.notify({ postId: id, progress: true });
-  }
-
-  private reportConversionProgress(id: string, value: number): void {
-    const progress = this.progressById.get(id);
-    if (!progress || !Number.isFinite(value)) return;
-    const percent = Math.max(0, Math.min(100, Math.round(value)));
-    if (progress.conversionProgress === percent) return;
-    progress.conversionProgress = percent;
-    this.notify({ postId: id, progress: true });
   }
 
   subscribe(listener: (change: DownloadChange) => void): () => void {
@@ -600,19 +513,10 @@ export class DownloadManager {
       if (this.removeFailure(id, 'completed')) this.notify({ postId: id });
       return Promise.resolve('skipped');
     }
-    this.progressById.set(id, {
-      postId: id,
-      filename: typeof filename === 'string' ? filename : '',
-      phase: 'downloading',
-      loaded: 0,
-      total: 0,
-      lengthComputable: false,
-      conversionProgress: null,
-    });
     const task = this.runDownload(post, id, filename, options.force === true).finally(() => {
       this.inFlight.delete(id);
-      this.progressById.delete(id);
-      this.notify({ postId: id });
+      // 成功时按钮已在保存后更新，这里只需同步面板中的持久化状态。
+      this.notify(this.has(id) ? undefined : { postId: id });
     });
     this.inFlight.set(id, task);
     this.notify({ postId: id });
@@ -808,7 +712,6 @@ export class DownloadManager {
         typeof filename === 'function' ? filename() : filename,
         url,
       );
-      this.setProgressFilename(id, requestedName);
       if (!url) throw new Error('该帖子没有可下载的文件地址。');
       const convertFormat = post.isUgoira && this.ugoiraSettings.format !== 'zip'
         ? this.ugoiraSettings.format
@@ -816,22 +719,21 @@ export class DownloadManager {
       if (convertFormat) requestedName = withUgoiraOutputExtension(requestedName, convertFormat);
       let savedName: string;
       if (convertFormat) {
-        const blob = await this.convertUgoira(post, url, id);
+        const blob = await this.convertUgoira(post, url);
         if (this.directoryHandle) {
-          savedName = await this.saveBlobWithDirectory(blob, requestedName, id);
+          savedName = await this.saveBlobWithDirectory(blob, requestedName);
         } else {
-          await this.saveBlobWithGmDownload(blob, requestedName, id);
+          await this.saveBlobWithGmDownload(blob, requestedName);
           savedName = requestedName;
         }
       } else if (this.directoryHandle) {
-        savedName = await this.saveWithDirectory(url, requestedName, id);
+        savedName = await this.saveWithDirectory(url, requestedName);
       } else {
-        await this.saveWithGmDownload(url, requestedName, id);
+        await this.saveWithGmDownload(url, requestedName);
         savedName = requestedName;
       }
       // 保存成功：清除此前同 id 的失败记录。
       this.removeFailure(id, 'completed');
-      this.progressById.delete(id);
       const record: DownloadRecord = {
         id,
         filename: savedName,
@@ -869,9 +771,8 @@ export class DownloadManager {
     }
   }
 
-  private async convertUgoira(post: Post, url: string, id: string): Promise<Blob> {
-    const zipBlob = await this.fetchBlob(url, id);
-    this.setProgressPhase(id, 'converting');
+  private async convertUgoira(post: Post, url: string): Promise<Blob> {
+    const zipBlob = await this.fetchBlob(url);
     const convert = this.options.convertUgoira ?? convertUgoiraZip;
     try {
       return await convert({
@@ -879,7 +780,6 @@ export class DownloadManager {
         zipBlob,
         settings: this.ugoiraSettings,
         origin: typeof location !== 'undefined' ? location.origin : '',
-        onProgress: (progress) => this.reportConversionProgress(id, progress),
       });
     } catch (error) {
       if (isCanceledError(error)) throw error;
@@ -887,16 +787,14 @@ export class DownloadManager {
     }
   }
 
-  private async saveWithDirectory(url: string, filename: string, id: string): Promise<string> {
+  private async saveWithDirectory(url: string, filename: string): Promise<string> {
     const directory = await this.requireDirectoryHandle();
     await this.ensurePermission(directory);
-    const blob = await this.fetchBlob(url, id);
-    this.setProgressPhase(id, 'saving');
+    const blob = await this.fetchBlob(url);
     return this.saveBlobToDirectory(directory, blob, filename);
   }
 
-  private async saveBlobWithDirectory(blob: Blob, filename: string, id: string): Promise<string> {
-    this.setProgressPhase(id, 'saving');
+  private async saveBlobWithDirectory(blob: Blob, filename: string): Promise<string> {
     const directory = await this.requireDirectoryHandle();
     await this.ensurePermission(directory);
     return this.saveBlobToDirectory(directory, blob, filename);
@@ -926,7 +824,7 @@ export class DownloadManager {
     }
   }
 
-  private async fetchBlob(url: string, id: string): Promise<Blob> {
+  private async fetchBlob(url: string): Promise<Blob> {
     const response = await runGmRequest<GmXmlHttpResponse>((resolve, reject) => {
       const request = this.getGmXmlHttpRequest();
       if (!request) {
@@ -941,7 +839,6 @@ export class DownloadManager {
           anonymous: false,
           headers: {},
           responseType: 'blob',
-          onprogress: (event) => this.reportDownloadProgress(id, event),
           onload: resolve,
           onerror: () => reject(new Error('下载失败：网络错误。')),
           ontimeout: () => reject(new Error(TIMEOUT_MESSAGE)),
@@ -961,7 +858,7 @@ export class DownloadManager {
     return blob;
   }
 
-  private saveWithGmDownload(url: string, filename: string, id: string): Promise<void> {
+  private saveWithGmDownload(url: string, filename: string): Promise<void> {
     return runGmRequest<void>((resolve, reject) => {
       const download = this.getGmDownload();
       if (!download) {
@@ -973,7 +870,6 @@ export class DownloadManager {
           url,
           name: filename,
           saveAs: false,
-          onprogress: (event) => this.reportDownloadProgress(id, event),
           onload: () => resolve(),
           onerror: (error) =>
             reject(
@@ -994,8 +890,7 @@ export class DownloadManager {
     });
   }
 
-  private async saveBlobWithGmDownload(blob: Blob, filename: string, id: string): Promise<void> {
-    this.setProgressPhase(id, 'saving');
+  private async saveBlobWithGmDownload(blob: Blob, filename: string): Promise<void> {
     const objectUrl = URL.createObjectURL(blob);
     try {
       await runGmRequest<void>((resolve, reject) => {
