@@ -1,35 +1,23 @@
 import { fetchJson } from '../utils/fetch';
 
 /** 动图（ugoira）转换格式。zip 表示不转换，直接下载原始 ZIP。 */
-export const UGOIRA_CONVERT_FORMATS = ['zip', 'gif', 'webp', 'png', 'webm', 'mp4'] as const;
+export const UGOIRA_CONVERT_FORMATS = ['zip', 'gif', 'mp4'] as const;
 export type UgoiraConvertFormat = (typeof UGOIRA_CONVERT_FORMATS)[number];
 export type UgoiraOutputFormat = Exclude<UgoiraConvertFormat, 'zip'>;
 
 /** 转换设置，默认值与 Pixiv Downloader 一致。 */
 export interface UgoiraConvertSettings {
   format: UgoiraConvertFormat;
-  /** Mbps */
+  /** Mp4 的码率（Mbps）。 */
   mp4Bitrate: number;
-  /** Mbps */
-  webmBitrate: number;
   /** gif.js 的 quality：数值越低颜色越好，但处理更慢。 */
   gifQuality: number;
-  /** APNG 的颜色数量；0 表示全部颜色（无损）。 */
-  pngColor: number;
-  losslessWebp: boolean;
-  webpQuality: number;
-  webpMethod: number;
 }
 
 export const DEFAULT_UGOIRA_CONVERT_SETTINGS: UgoiraConvertSettings = {
   format: 'zip',
   mp4Bitrate: 20,
-  webmBitrate: 20,
   gifQuality: 10,
-  pngColor: 256,
-  losslessWebp: false,
-  webpQuality: 95,
-  webpMethod: 4,
 };
 
 function isUgoiraConvertFormat(value: unknown): value is UgoiraConvertFormat {
@@ -53,12 +41,7 @@ export function parseUgoiraConvertSettings(value: unknown): UgoiraConvertSetting
   return {
     format: isUgoiraConvertFormat(raw.format) ? raw.format : defaults.format,
     mp4Bitrate: numberInRange(raw.mp4Bitrate, 1, 99, defaults.mp4Bitrate),
-    webmBitrate: numberInRange(raw.webmBitrate, 1, 120, defaults.webmBitrate),
     gifQuality: numberInRange(raw.gifQuality, 1, 20, defaults.gifQuality),
-    pngColor: numberInRange(raw.pngColor, 0, 256, defaults.pngColor),
-    losslessWebp: typeof raw.losslessWebp === 'boolean' ? raw.losslessWebp : defaults.losslessWebp,
-    webpQuality: numberInRange(raw.webpQuality, 0, 100, defaults.webpQuality),
-    webpMethod: numberInRange(raw.webpMethod, 0, 6, defaults.webpMethod),
   };
 }
 

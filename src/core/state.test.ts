@@ -155,10 +155,10 @@ describe('ugoira conversion settings', () => {
     stubSettings(new Map());
     expect(createState({} as BooruAdapter).ugoiraConvert.format).toBe('zip');
 
-    stubSettings(new Map([['danbooru-masonry.ugoiraConvert', { format: 'webm', webmBitrate: 40 }]]));
+    stubSettings(new Map([['danbooru-masonry.ugoiraConvert', { format: 'mp4', mp4Bitrate: 40 }]]));
     const state = createState({} as BooruAdapter);
-    expect(state.ugoiraConvert.format).toBe('webm');
-    expect(state.ugoiraConvert.webmBitrate).toBe(40);
+    expect(state.ugoiraConvert.format).toBe('mp4');
+    expect(state.ugoiraConvert.mp4Bitrate).toBe(40);
     expect(state.ugoiraConvert.gifQuality).toBe(10);
   });
 

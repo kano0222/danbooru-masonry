@@ -7,27 +7,19 @@ import {
 } from '../core/ugoira';
 import { saveUgoiraConvertSettings, type AppState } from '../core/state';
 import { byId } from '../utils/dom';
-import { attributeMarkup, t } from './i18n';
+import { t } from './i18n';
 
 const FORMAT_LABELS: Record<UgoiraConvertFormat, string> = {
   zip: 'Zip（不转换）',
   gif: 'Gif',
-  webp: 'Webp',
-  png: 'Png（APNG）',
-  webm: 'Webm',
   mp4: 'Mp4',
 };
 
-type NumericUgoiraSetting =
-  'mp4Bitrate' | 'webmBitrate' | 'gifQuality' | 'pngColor' | 'webpQuality' | 'webpMethod';
+type NumericUgoiraSetting = 'mp4Bitrate' | 'gifQuality';
 
 const NUMBER_INPUTS: Array<{ id: string; key: NumericUgoiraSetting; min: number; max: number }> = [
   { id: 'dmh-ugoira-mp4-bitrate', key: 'mp4Bitrate', min: 1, max: 99 },
-  { id: 'dmh-ugoira-webm-bitrate', key: 'webmBitrate', min: 1, max: 120 },
   { id: 'dmh-ugoira-gif-quality', key: 'gifQuality', min: 1, max: 20 },
-  { id: 'dmh-ugoira-webp-quality', key: 'webpQuality', min: 0, max: 100 },
-  { id: 'dmh-ugoira-webp-method', key: 'webpMethod', min: 0, max: 6 },
-  { id: 'dmh-ugoira-png-color', key: 'pngColor', min: 0, max: 256 },
 ];
 
 function numberRow(
@@ -59,20 +51,7 @@ export function renderUgoiraSettings(settings: UgoiraConvertSettings): string {
       </label>
     </section>
     ${numberRow(settings, 'dmh-ugoira-mp4-bitrate', 'mp4Bitrate', 'Mp4 码率（Mbps）', '取值 1-99，默认 20', 1, 99)}
-    ${numberRow(settings, 'dmh-ugoira-webm-bitrate', 'webmBitrate', 'Webm 码率（Mbps）', '取值 1-120，默认 20', 1, 120)}
     ${numberRow(settings, 'dmh-ugoira-gif-quality', 'gifQuality', 'Gif 质量', '数值越低颜色越好，但处理速度显著减慢（1-20）', 1, 20)}
-    ${numberRow(settings, 'dmh-ugoira-webp-quality', 'webpQuality', 'Webp 图片质量', '有损：0 最小，100 最大；无损：0 最快，100 最慢但效果最好', 0, 100)}
-    ${numberRow(settings, 'dmh-ugoira-webp-method', 'webpMethod', 'Webp 压缩方法', '0=快，6=慢但效果更好', 0, 6)}
-    <section class="dmh-setting-section">
-      <div class="dmh-setting-row">
-        <span class="dmh-setting-copy"><span class="dmh-setting-label" data-i18n="Webp 无损转换">${t('Webp 无损转换')}</span><span class="dmh-setting-help" data-i18n="启用后 Webp 压缩方法改为无损模式">${t('启用后 Webp 压缩方法改为无损模式')}</span></span>
-        <label class="dmh-setting-switch" ${attributeMarkup('aria-label', 'Webp 无损转换')}>
-          <input id="dmh-ugoira-webp-lossless" type="checkbox" ${settings.losslessWebp ? 'checked' : ''}>
-          <span class="dmh-setting-switch-track" aria-hidden="true"></span>
-        </label>
-      </div>
-    </section>
-    ${numberRow(settings, 'dmh-ugoira-png-color', 'pngColor', 'Png 颜色数量', '0：所有颜色（无损 PNG）', 0, 256)}
     <section class="dmh-setting-section"><p class="dmh-setting-help" data-i18n="仅对 Danbooru 的 ugoira（ZIP 动图）生效，转换在浏览器本地完成。">${t('仅对 Danbooru 的 ugoira（ZIP 动图）生效，转换在浏览器本地完成。')}</p></section>`;
 }
 
@@ -97,8 +76,4 @@ export function bindUgoiraConvertSettings(state: AppState): void {
       input.value = String(next[key]);
     });
   }
-  const lossless = byId<HTMLInputElement>('dmh-ugoira-webp-lossless');
-  lossless?.addEventListener('change', () => {
-    apply({ ...state.ugoiraConvert, losslessWebp: lossless.checked });
-  });
 }

@@ -1087,9 +1087,9 @@ describe('DownloadManager ugoira conversion', () => {
   });
 
   it('converts an ugoira ZIP and saves it with the output extension', async () => {
-    const convertUgoira = vi.fn(async (task: UgoiraConvertTask) => new Blob([task.postId], { type: 'image/webp' }));
+    const convertUgoira = vi.fn(async (task: UgoiraConvertTask) => new Blob([task.postId], { type: 'image/gif' }));
     const { manager, gm } = createManager({ convertUgoira });
-    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'webp' };
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' };
     const post = ugoira();
     const promise = manager.download(post, '20.zip');
     for (let index = 0; index < 5; index += 1) await tick();
@@ -1097,13 +1097,13 @@ describe('DownloadManager ugoira conversion', () => {
     expect(convertUgoira).toHaveBeenCalledOnce();
     const task = convertUgoira.mock.calls[0].at(0)!;
     expect(task.postId).toBe('20');
-    expect(task.settings.format).toBe('webp');
+    expect(task.settings.format).toBe('gif');
     expect(await task.zipBlob.text()).toBe('image-bytes');
-    expect(gm.calls[0].name).toBe('20.webp');
+    expect(gm.calls[0].name).toBe('20.gif');
     expect(gm.calls[0].url.startsWith('blob:')).toBe(true);
     gm.calls[0].onload?.();
     await expect(promise).resolves.toBe('downloaded');
-    expect(manager.records[0]?.filename).toBe('20.webp');
+    expect(manager.records[0]?.filename).toBe('20.gif');
   });
 
   it('does not convert ordinary posts when a conversion format is selected', async () => {

@@ -61,39 +61,20 @@ function makeZip(
 describe('ugoira conversion settings', () => {
   it('defaults to no conversion and the Pixiv Downloader quality defaults', () => {
     expect(parseUgoiraConvertSettings(undefined)).toEqual(DEFAULT_UGOIRA_CONVERT_SETTINGS);
-    expect(DEFAULT_UGOIRA_CONVERT_SETTINGS).toMatchObject({
+    expect(DEFAULT_UGOIRA_CONVERT_SETTINGS).toEqual({
       format: 'zip',
       mp4Bitrate: 20,
-      webmBitrate: 20,
       gifQuality: 10,
-      pngColor: 256,
-      losslessWebp: false,
-      webpQuality: 95,
-      webpMethod: 4,
     });
   });
 
   it('restores valid values and falls back for invalid fields', () => {
     const parsed = parseUgoiraConvertSettings({
-      format: 'webm',
+      format: 'mp4',
       mp4Bitrate: 31,
-      webmBitrate: 120,
       gifQuality: 20,
-      pngColor: 0,
-      losslessWebp: true,
-      webpQuality: 100,
-      webpMethod: 6,
     });
-    expect(parsed).toEqual({
-      format: 'webm',
-      mp4Bitrate: 31,
-      webmBitrate: 120,
-      gifQuality: 20,
-      pngColor: 0,
-      losslessWebp: true,
-      webpQuality: 100,
-      webpMethod: 6,
-    });
+    expect(parsed).toEqual({ format: 'mp4', mp4Bitrate: 31, gifQuality: 20 });
     expect(
       parseUgoiraConvertSettings({ format: 'bogus', mp4Bitrate: 100, gifQuality: 0 }),
     ).toMatchObject({
@@ -101,6 +82,19 @@ describe('ugoira conversion settings', () => {
       mp4Bitrate: 20,
       gifQuality: 10,
     });
+  });
+
+  it('falls back to zip for removed formats and ignores their saved settings', () => {
+    expect(
+      parseUgoiraConvertSettings({
+        format: 'webm',
+        webmBitrate: 120,
+        pngColor: 0,
+        losslessWebp: true,
+        webpQuality: 100,
+        webpMethod: 6,
+      }),
+    ).toEqual(DEFAULT_UGOIRA_CONVERT_SETTINGS);
   });
 });
 
@@ -138,8 +132,8 @@ describe('ugoira frame metadata', () => {
   });
 
   it('replaces the ZIP extension with the selected output format', () => {
-    expect(withUgoiraOutputExtension('danbooru[artist]_123.zip', 'webm')).toBe(
-      'danbooru[artist]_123.webm',
+    expect(withUgoiraOutputExtension('danbooru[artist]_123.zip', 'mp4')).toBe(
+      'danbooru[artist]_123.mp4',
     );
     expect(withUgoiraOutputExtension('danbooru[artist]_123', 'gif')).toBe(
       'danbooru[artist]_123.gif',

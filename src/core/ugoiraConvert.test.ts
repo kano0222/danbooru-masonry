@@ -11,18 +11,16 @@ describe('ugoira format adapter selection', () => {
 
   it('reports when WebCodecs is unavailable for video formats', async () => {
     expect(isVideoEncodingSupported()).toBe(false);
-    for (const format of ['webm', 'mp4'] as const) {
-      await expect(
-        convertUgoiraFrames([], [100], { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format }),
-      ).rejects.toThrow('WebCodecs');
-    }
+    await expect(
+      convertUgoiraFrames([], [100], { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'mp4' }),
+    ).rejects.toThrow('WebCodecs');
   });
 
-  it('rejects unknown formats', async () => {
+  it.each(['webp', 'png', 'webm', 'bogus'])('rejects removed or unknown formats: %s', async (format) => {
     await expect(
       convertUgoiraFrames([], [100], {
         ...DEFAULT_UGOIRA_CONVERT_SETTINGS,
-        format: 'bogus' as never,
+        format: format as never,
       }),
     ).rejects.toThrow('不支持的动图格式');
   });

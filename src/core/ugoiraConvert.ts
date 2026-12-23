@@ -1,12 +1,6 @@
 import GIF from 'gif.js';
 import gifWorkerSource from 'gif.js/dist/gif.worker?raw';
 import { ArrayBufferTarget as Mp4ArrayBufferTarget, Muxer as Mp4Muxer } from 'mp4-muxer';
-import { ArrayBufferTarget as WebmArrayBufferTarget, Muxer as WebmMuxer } from 'webm-muxer';
-import pakoSource from 'pako/dist/pako.js?raw';
-import upngSource from 'upng-js/UPNG.js?raw';
-import webpWorkerSource from './ugoiraWorker/toWebpWorker.js?raw';
-import webpWorkerFragment from './ugoiraWorker/webpWorkerFragment.js?raw';
-import pngWorkerFragment from './ugoiraWorker/pngWorkerFragment.js?raw';
 import { fetchUgoiraFrameMeta, readUgoiraFrames, type UgoiraConvertSettings } from './ugoira';
 
 type FrameSource = Blob[] | ImageBitmap[];
@@ -28,7 +22,7 @@ function getVideoScope(): VideoScope {
   return globalThis as unknown as VideoScope;
 }
 
-/** 当前浏览器是否支持 WebCodecs 视频编码（Webm / MP4）。 */
+/** 当前浏览器是否支持 WebCodecs 视频编码（MP4）。 */
 export function isVideoEncodingSupported(): boolean {
   const scope = getVideoScope();
   return typeof scope.VideoEncoder === 'function' && typeof scope.VideoFrame === 'function';
@@ -156,171 +150,6 @@ export async function mp4(
   return new Blob([muxer.target.buffer], { type: 'video/mp4' });
 }
 
-export async function webm(
-  frames: FrameSource,
-  delays: number[],
-  bitrate: number,
-  signal?: AbortSignal,
-): Promise<Blob> {
-  signal?.throwIfAborted();
-  if (isBlobArray(frames))
-    frames = await Promise.all(frames.map((frame) => createImageBitmap(frame)));
-  signal?.throwIfAborted();
-
-  const width = frames[0].width;
-  const height = frames[0].height;
-  const muxer = new WebmMuxer({
-    target: new WebmArrayBufferTarget(),
-    video: { codec: 'V_VP9', width, height },
-  });
-  const scope = getVideoScope();
-  const VideoEncoderCtor = scope.VideoEncoder ?? VideoEncoder;
-  const VideoFrameCtor = scope.VideoFrame ?? VideoFrame;
-  const videoEncoder = new VideoEncoderCtor({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-    error: (error) => console.error('[Danbooru Masonry] ugoira webm encoder error:', error),
-  });
-  videoEncoder.configure({
-    codec: 'vp09.00.51.08.01.01.01.01.00',
-    width,
-    height,
-    bitrate: bitrate * 1e6,
-  });
-
-  let timestamp = 0;
-  const durations = delays.map((delay) => delay * 1000);
-  const videoFrames: VideoFrame[] = [];
-  signal?.addEventListener(
-    'abort',
-    () => {
-      videoFrames.forEach((frame) => frame.close());
-    },
-    { once: true },
-  );
-  for (const [index, frame] of frames.entries()) {
-    const videoFrame = new VideoFrameCtor(frame, { duration: durations[index], timestamp });
-    videoEncoder.encode(videoFrame);
-    videoFrames.push(videoFrame);
-    frame.close();
-    timestamp += durations[index];
-  }
-  await videoEncoder.flush();
-  videoEncoder.close();
-  videoFrames.forEach((frame) => frame.close());
-  signal?.throwIfAborted();
-
-  muxer.finalize();
-  return new Blob([muxer.target.buffer], { type: 'video/webm' });
-}
-
-let webpWorkerUrl = '';
-function getWebpWorkerUrl(): string {
-  webpWorkerUrl ||= URL.createObjectURL(
-    new Blob([webpWorkerSource + webpWorkerFragment], { type: 'text/javascript' }),
-  );
-  return webpWorkerUrl;
-}
-
-const freeWebpWorkers: Worker[] = [];
-
-export async function webp(
-  frames: FrameSource,
-  delays: number[],
-  lossless: boolean,
-  quality: number,
-  method: number,
-  signal?: AbortSignal,
-  onProgress?: ConvertProgress,
-): Promise<Blob> {
-  signal?.throwIfAborted();
-  const worker = freeWebpWorkers.shift() ?? new Worker(getWebpWorkerUrl());
-  let resolveConvert!: (blob: Blob) => void;
-  let rejectConvert!: (reason?: unknown) => void;
-  const convertPromise = new Promise<Blob>((resolve, reject) => {
-    resolveConvert = resolve;
-    rejectConvert = reject;
-  });
-  signal?.addEventListener(
-    'abort',
-    () => {
-      worker.terminate();
-      rejectConvert(abortReason(signal));
-    },
-    { once: true },
-  );
-  worker.onerror = (event) =>
-    rejectConvert(new Error(`WebP 动图编码失败：${event.message || 'worker error'}`));
-  worker.onmessage = (event: MessageEvent) => {
-    if (signal?.aborted) return;
-    const data = event.data as number | Uint8Array;
-    if (typeof data === 'object') {
-      freeWebpWorkers.push(worker);
-      resolveConvert(new Blob([data as unknown as BlobPart], { type: 'image/webp' }));
-    } else {
-      onProgress?.(data);
-    }
-  };
-  worker.postMessage(
-    { frames, delays, lossless: Number(lossless), quality, method },
-    frames[0] instanceof ImageBitmap ? (frames as ImageBitmap[]) : [],
-  );
-  return convertPromise;
-}
-
-let pngWorkerUrl = '';
-function getPngWorkerUrl(): string {
-  if (!pngWorkerUrl) {
-    const upng = upngSource.replace('window.UPNG', 'self.UPNG').replace('window.pako', 'self.pako');
-    pngWorkerUrl = URL.createObjectURL(
-      new Blob([pngWorkerFragment + pakoSource + upng], { type: 'text/javascript' }),
-    );
-  }
-  return pngWorkerUrl;
-}
-
-const freeApngWorkers: Worker[] = [];
-
-export async function png(
-  frames: FrameSource,
-  delays: number[],
-  cnum: number,
-  signal?: AbortSignal,
-): Promise<Blob> {
-  signal?.throwIfAborted();
-  const worker = freeApngWorkers.shift() ?? new Worker(getPngWorkerUrl());
-  let resolveConvert!: (blob: Blob) => void;
-  let rejectConvert!: (reason?: unknown) => void;
-  const convertPromise = new Promise<Blob>((resolve, reject) => {
-    resolveConvert = resolve;
-    rejectConvert = reject;
-  });
-  signal?.addEventListener(
-    'abort',
-    () => {
-      worker.terminate();
-      rejectConvert(abortReason(signal));
-    },
-    { once: true },
-  );
-  worker.onerror = (event) =>
-    rejectConvert(new Error(`APNG 动图编码失败：${event.message || 'worker error'}`));
-  worker.onmessage = (event: MessageEvent) => {
-    freeApngWorkers.push(worker);
-    if (signal?.aborted) return;
-    if (!event.data) {
-      rejectConvert(new TypeError('Failed to get png data.'));
-      return;
-    }
-    resolveConvert(new Blob([event.data], { type: 'image/png' }));
-  };
-  const config = { frames, delays, cnum };
-  worker.postMessage(
-    config,
-    config.frames[0] instanceof ImageBitmap ? (config.frames as ImageBitmap[]) : [],
-  );
-  return convertPromise;
-}
-
 export interface UgoiraConvertTask {
   postId: string;
   zipBlob: Blob;
@@ -341,7 +170,7 @@ export async function convertUgoiraZip(task: UgoiraConvertTask): Promise<Blob> {
   return convertUgoiraFrames(frames, meta.delays, settings, signal, onProgress);
 }
 
-/** 按设置的格式编码帧（不处理 ZIP / 元数据）。 */
+/** 按设置的格式编码帧（不处理 ZIP / 元数据）。支持 GIF、MP4，ZIP 表示不转换。 */
 export async function convertUgoiraFrames(
   frames: Blob[] | ImageBitmap[],
   delays: number[],
@@ -354,22 +183,6 @@ export async function convertUgoiraFrames(
   switch (format) {
     case 'gif':
       return gif(frames, delays, settings.gifQuality, signal, onProgress);
-    case 'webp':
-      return webp(
-        frames,
-        delays,
-        settings.losslessWebp,
-        settings.webpQuality,
-        settings.webpMethod,
-        signal,
-        onProgress,
-      );
-    case 'png':
-      return png(frames, delays, settings.pngColor, signal);
-    case 'webm':
-      if (!isVideoEncodingSupported())
-        throw new Error('当前浏览器不支持 WebCodecs，无法转换 WebM。');
-      return webm(frames, delays, settings.webmBitrate, signal);
     case 'mp4':
       if (!isVideoEncodingSupported())
         throw new Error('当前浏览器不支持 WebCodecs，无法转换 MP4。');
