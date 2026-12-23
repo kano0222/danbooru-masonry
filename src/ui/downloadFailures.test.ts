@@ -10,6 +10,8 @@ class FakeElement {
   className = '';
   hidden = false;
   textContent = '';
+  dataset: Record<string, string> = {};
+  tabIndex = -1;
   attributes = new Map<string, string>();
   handlers = new Map<string, Set<(event: any) => void>>();
   children: FakeElement[] = [];
@@ -34,7 +36,7 @@ class FakeElement {
   showModal() { this.open = true; }
   close() { this.open = false; }
   focus() {}
-  querySelectorAll() { return []; }
+  querySelectorAll(_selector = ''): FakeElement[] { void _selector; return []; }
   querySelector() { return null; }
 }
 
@@ -46,6 +48,8 @@ interface Harness {
   failureSection: FakeElement;
   failureList: FakeElement;
   failureMore: FakeElement;
+  tabs: FakeElement[];
+  panes: FakeElement[];
   state: AppState;
   unsub: () => void;
 }
@@ -58,6 +62,22 @@ function setup(): Harness {
   const failureSection = make('dmh-download-failures');
   const failureList = make('dmh-download-failure-list');
   const failureMore = make('dmh-download-failures-more');
+  const tabs = ['manager', 'history', 'ugoira'].map(name => {
+    const tab = make(`dmh-download-tab-${name}`);
+    tab.dataset.downloadTab = name;
+    return tab;
+  });
+  const panes = ['manager', 'history', 'ugoira'].map(name => {
+    const pane = make(`dmh-download-pane-${name}`);
+    pane.dataset.downloadPane = name;
+    pane.hidden = name !== 'manager';
+    return pane;
+  });
+  dialog.querySelectorAll = (selector: string) => {
+    if (selector === '[role="tab"]') return tabs;
+    if (selector === '[role="tabpanel"]') return panes;
+    return [];
+  };
   vi.stubGlobal('document', {
     getElementById: (id: string) => registry.get(id) ?? null,
     createElement: () => new FakeElement(''),
@@ -78,7 +98,17 @@ function setup(): Harness {
     return unsub;
   });
   bindDownloadPanel(state);
-  return { dialog, opener, failureSection, failureList, failureMore, state, unsub: () => unsub?.() };
+  return {
+    dialog,
+    opener,
+    failureSection,
+    failureList,
+    failureMore,
+    tabs,
+    panes,
+    state,
+    unsub: () => unsub?.(),
+  };
 }
 
 function addFailure(id: string, overrides: Partial<{ filename: string; message: string; failedAt: number }> = {}): void {
@@ -107,12 +137,87 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('renders the failure region and list containers ahead of the other sections', () => {
+it('splits download manager, history and ugoira settings into tab panels', () => {
   const html = renderDownloadPanel();
+  expect(html).toMatch(/^<dialog class="dmh-settings-editor dmh-download-manager" id="dmh-download-manager"/);
+  expect(html).toContain('class="dmh-settings-header"');
+  expect(html).toContain('class="dmh-settings-close"');
+  expect(html).toContain('class="dmh-download-tab"');
+  expect(html).toContain('role="tablist"');
+  expect(html).toContain('aria-label="下载管理功能"');
+  for (const name of ['manager', 'history', 'ugoira']) {
+    expect(html).toContain(`id="dmh-download-tab-${name}"`);
+    expect(html).toContain(`aria-controls="dmh-download-pane-${name}"`);
+    expect(html).toContain(`id="dmh-download-pane-${name}"`);
+    expect(html).toContain(`aria-labelledby="dmh-download-tab-${name}"`);
+  }
+  const managerStart = html.indexOf('id="dmh-download-pane-manager"');
+  const historyStart = html.indexOf('id="dmh-download-pane-history"');
+  const ugoiraStart = html.indexOf('id="dmh-download-pane-ugoira"');
+  expect(managerStart).toBeGreaterThan(0);
+  expect(historyStart).toBeGreaterThan(managerStart);
+  expect(ugoiraStart).toBeGreaterThan(historyStart);
+  expect(html).toContain('class="dmh-settings-group"');
   expect(html).toContain('id="dmh-download-failures"');
   expect(html).toContain('id="dmh-download-failure-list"');
   expect(html).toContain('aria-labelledby="dmh-download-failures-title"');
-  expect(html.indexOf('id="dmh-download-failures"')).toBeLessThan(html.indexOf('id="dmh-destination-title"'));
+  expect(html).toMatch(/id="dmh-download-pane-manager"[^>]*>[\s\S]*id="dmh-destination-title"[\s\S]*id="dmh-batch-title"[\s\S]*id="dmh-download-failures"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-history"/);
+  expect(html).toMatch(/id="dmh-download-pane-history"[^>]*>[\s\S]*id="dmh-export-downloads"[\s\S]*id="dmh-download-history-search"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-ugoira"/);
+  expect(html).toContain('id="dmh-choose-directory"');
+  expect(html).toContain('id="dmh-batch-selected"');
+  expect(html).toContain('id="dmh-clear-downloads"');
+  expect(html).toMatch(/class="dmh-download-pane" id="dmh-download-pane-history"[^>]*hidden/);
+  expect(html).toMatch(/class="dmh-download-pane" id="dmh-download-pane-ugoira"[^>]*hidden/);
+  expect(html).toContain('class="dmh-settings-editor-content dmh-download-content"');
+});
+
+it('switches tab panels by click and keyboard while updating selected state and focus', () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  const focus = harness.tabs.map(tab => {
+    const fn = vi.fn();
+    tab.focus = fn;
+    return fn;
+  });
+  expect(harness.tabs.map(tab => tab.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
+  expect(harness.tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1]);
+  expect(harness.panes.map(pane => pane.hidden)).toEqual([false, true, true]);
+
+  harness.tabs[1].fire('click');
+  expect(harness.tabs.map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
+  expect(harness.tabs.map(tab => tab.tabIndex)).toEqual([-1, 0, -1]);
+  expect(harness.panes.map(pane => pane.hidden)).toEqual([true, false, true]);
+
+  const preventDefault = vi.fn();
+  const press = (index: number, key: string) =>
+    harness.tabs[index].fire('keydown', { key, preventDefault });
+  harness.tabs[1].fire('keydown', { key: 'ArrowRight', preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(harness.tabs[2].getAttribute('aria-selected')).toBe('true');
+  expect(focus[2]).toHaveBeenCalledOnce();
+  expect(harness.panes.map(pane => pane.hidden)).toEqual([true, true, false]);
+
+  press(2, 'Home');
+  expect(harness.tabs[0].getAttribute('aria-selected')).toBe('true');
+  expect(focus[0]).toHaveBeenCalledOnce();
+  press(0, 'ArrowLeft');
+  expect(harness.tabs[2].getAttribute('aria-selected')).toBe('true');
+  expect(focus[2]).toHaveBeenCalledTimes(2);
+  press(2, 'End');
+  expect(harness.tabs[2].focus).toHaveBeenCalledTimes(3);
+  press(2, 'ArrowRight');
+  expect(harness.tabs[0].getAttribute('aria-selected')).toBe('true');
+  expect(harness.tabs[0].focus).toHaveBeenCalledTimes(2);
+  expect(harness.panes.map(pane => pane.hidden)).toEqual([false, true, true]);
+  expect(preventDefault).toHaveBeenCalledTimes(5);
+});
+
+it('renders action buttons using the existing settings button styles', () => {
+  const html = renderDownloadPanel();
+  expect(html).toContain('class="dmh-blacklist-save" id="dmh-choose-directory"');
+  expect(html).toContain('class="dmh-template-reset" id="dmh-browser-directory"');
+  expect(html).toContain('class="dmh-template-reset" id="dmh-export-downloads"');
+  expect(html).toContain('class="dmh-template-reset dmh-download-danger" id="dmh-clear-downloads"');
 });
 
 it('updates the toolbar badge and accessible label while the dialog is closed', async () => {

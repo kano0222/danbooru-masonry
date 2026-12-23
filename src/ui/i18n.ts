@@ -220,6 +220,8 @@ export const english: Record<string, string> = {
   '下载失败：服务器返回了空文件。': 'Download failed. The server returned an empty file.',
   '下载失败：服务器返回的不是媒体文件。': 'Download failed. The server returned invalid media.',
   '下载管理': 'Download manager',
+  '下载管理功能': 'Download manager sections',
+  '默认保存到浏览器下载目录，也可选择本地文件夹。': 'Saves to your browser download folder by default, or choose a local folder.',
   '下载管理，{count} 张下载失败': 'Download manager · Failed downloads: {count}',
   '下载失败，点击重试': 'Download failed. Click to retry',
   '重试': 'Retry',

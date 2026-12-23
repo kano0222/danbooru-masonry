@@ -16,31 +16,83 @@ const FAILURE_PAGE_SIZE = 20;
 export function isDownloadSelectionMode(): boolean { return selectionMode; }
 
 export function renderDownloadPanel(state?: AppState): string {
-  return `<dialog id="dmh-download-manager" aria-labelledby="dmh-download-manager-title">
-    <header><h2 id="dmh-download-manager-title">${textMarkup('下载管理')}</h2><button type="button" id="dmh-download-manager-close" ${attributeMarkup('aria-label', '关闭下载管理')} autofocus>${icons.close}</button></header>
-    <section id="dmh-download-failures" aria-labelledby="dmh-download-failures-title" hidden>
-      <h3 id="dmh-download-failures-title">${textMarkup('下载失败')}</h3>
-      <p>${textMarkup('仅保留本页的失败记录。超时后，请先检查文件是否已保存。')}</p>
-      <ul id="dmh-download-failure-list"></ul>
-      <button id="dmh-download-failures-more" type="button">${textMarkup('显示更多')}</button>
-    </section>
-    <section aria-labelledby="dmh-destination-title"><h3 id="dmh-destination-title">${textMarkup('保存位置')}</h3>
-      <p id="dmh-download-directory"></p><div class="dmh-download-controls"><button id="dmh-choose-directory" type="button">${textMarkup('选择文件夹')}</button><button id="dmh-browser-directory" type="button">${textMarkup('使用浏览器下载目录')}</button></div>
-    </section>
-    <section aria-labelledby="dmh-batch-title"><h3 id="dmh-batch-title">${textMarkup('批量下载')}</h3>
-      <p>${textMarkup('已加载范围包含当前搜索中已显示的图片。已下载的图片会自动跳过。')}</p>
-      <div class="dmh-download-controls"><button id="dmh-select-downloads" type="button">${textMarkup('选择图片')}</button><button id="dmh-select-all-downloads" type="button">${textMarkup('全选已加载')}</button><button id="dmh-clear-download-selection" type="button">${textMarkup('取消选择')}</button></div>
-      <p id="dmh-download-selection-count"></p><div class="dmh-download-controls"><button id="dmh-batch-selected" type="button">${textMarkup('下载已选')}</button><button id="dmh-batch-loaded" type="button">${textMarkup('下载已加载')}</button><button id="dmh-batch-stop" type="button">${textMarkup('停止队列')}</button></div>
-      <p id="dmh-batch-status" role="status" aria-live="polite"></p><progress id="dmh-batch-progress" max="1" value="0" ${attributeMarkup('aria-label', '下载进度')}></progress>
-    </section>
-    <section id="dmh-download-ugoira" aria-labelledby="dmh-download-ugoira-title"><h3 id="dmh-download-ugoira-title">${textMarkup('动图转换')}</h3>
-      ${state ? `<div class="dmh-ugoira-settings">${renderUgoiraSettings(state.ugoiraConvert)}</div>` : ''}
-    </section>
-    <section aria-labelledby="dmh-history-title"><h3 id="dmh-history-title">${textMarkup('下载记录')}</h3>
-      <div class="dmh-download-controls"><button id="dmh-export-downloads" type="button">${textMarkup('导出记录')}</button><button id="dmh-import-downloads" type="button">${textMarkup('导入记录')}</button><button id="dmh-clear-downloads" type="button">${textMarkup('清空记录')}</button><input id="dmh-import-download-file" type="file" accept=".json,application/json" hidden></div>
-      <label class="dmh-history-search">${textMarkup('搜索下载记录')}<input id="dmh-download-history-search" type="search" ${attributeMarkup('placeholder', '图片 ID 或文件名')}></label>
-      <p id="dmh-download-history-count"></p><ul id="dmh-download-history"></ul><button id="dmh-history-more" type="button">${textMarkup('显示更多')}</button>
-    </section><p id="dmh-download-error" role="status" aria-live="polite"></p>
+  return `<dialog class="dmh-settings-editor dmh-download-manager" id="dmh-download-manager" aria-labelledby="dmh-download-manager-title">
+    <div class="dmh-settings-header">
+      <h2 id="dmh-download-manager-title">${textMarkup('下载管理')}</h2>
+      <button class="dmh-settings-close" type="button" id="dmh-download-manager-close" ${attributeMarkup('aria-label', '关闭下载管理')} autofocus>${icons.close}</button>
+    </div>
+    <div class="dmh-download-tabs" role="tablist" ${attributeMarkup('aria-label', '下载管理功能')}>
+      <button class="dmh-download-tab" id="dmh-download-tab-manager" type="button" role="tab" aria-selected="true" aria-controls="dmh-download-pane-manager" data-download-tab="manager" tabindex="0">${textMarkup('下载管理')}</button>
+      <button class="dmh-download-tab" id="dmh-download-tab-history" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-history" data-download-tab="history" tabindex="-1">${textMarkup('下载记录')}</button>
+      <button class="dmh-download-tab" id="dmh-download-tab-ugoira" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-ugoira" data-download-tab="ugoira" tabindex="-1">${textMarkup('动图转换')}</button>
+    </div>
+    <div class="dmh-settings-editor-content dmh-download-content">
+      <section class="dmh-download-pane" id="dmh-download-pane-manager" role="tabpanel" aria-labelledby="dmh-download-tab-manager" data-download-pane="manager" tabindex="0">
+        <section class="dmh-settings-group" aria-labelledby="dmh-destination-title">
+          <h3 class="dmh-settings-group-title" id="dmh-destination-title">${textMarkup('保存位置')}</h3>
+          <p class="dmh-setting-help">${textMarkup('默认保存到浏览器下载目录，也可选择本地文件夹。')}</p>
+          <p id="dmh-download-directory" class="dmh-download-directory"></p>
+          <div class="dmh-download-controls">
+            <button class="dmh-blacklist-save" id="dmh-choose-directory" type="button">${textMarkup('选择文件夹')}</button>
+            <button class="dmh-template-reset" id="dmh-browser-directory" type="button">${textMarkup('使用浏览器下载目录')}</button>
+          </div>
+        </section>
+        <section class="dmh-settings-group" aria-labelledby="dmh-batch-title">
+          <h3 class="dmh-settings-group-title" id="dmh-batch-title">${textMarkup('批量下载')}</h3>
+          <p class="dmh-setting-help">${textMarkup('已加载范围包含当前搜索中已显示的图片。已下载的图片会自动跳过。')}</p>
+          <div class="dmh-download-controls">
+            <button class="dmh-template-reset" id="dmh-select-downloads" type="button">${textMarkup('选择图片')}</button>
+            <button class="dmh-template-reset" id="dmh-select-all-downloads" type="button">${textMarkup('全选已加载')}</button>
+            <button class="dmh-template-reset" id="dmh-clear-download-selection" type="button">${textMarkup('取消选择')}</button>
+          </div>
+          <p class="dmh-setting-help dmh-download-status" id="dmh-download-selection-count" role="status" aria-live="polite"></p>
+          <div class="dmh-download-controls">
+            <button class="dmh-blacklist-save" id="dmh-batch-selected" type="button">${textMarkup('下载已选')}</button>
+            <button class="dmh-blacklist-save" id="dmh-batch-loaded" type="button">${textMarkup('下载已加载')}</button>
+            <button class="dmh-template-reset" id="dmh-batch-stop" type="button">${textMarkup('停止队列')}</button>
+          </div>
+          <div class="dmh-download-progress">
+            <p class="dmh-setting-help dmh-download-status" id="dmh-batch-status" role="status" aria-live="polite"></p>
+            <progress id="dmh-batch-progress" max="1" value="0" ${attributeMarkup('aria-label', '下载进度')}></progress>
+          </div>
+        </section>
+        <section class="dmh-settings-group" id="dmh-download-failures" aria-labelledby="dmh-download-failures-title" hidden>
+          <h3 class="dmh-settings-group-title" id="dmh-download-failures-title">${textMarkup('下载失败')}</h3>
+          <p class="dmh-setting-help">${textMarkup('仅保留本页的失败记录。超时后，请先检查文件是否已保存。')}</p>
+          <ul class="dmh-download-failure-list" id="dmh-download-failure-list"></ul>
+          <div class="dmh-download-controls">
+            <button class="dmh-template-reset" id="dmh-download-failures-more" type="button">${textMarkup('显示更多')}</button>
+          </div>
+        </section>
+      </section>
+      <section class="dmh-download-pane" id="dmh-download-pane-history" role="tabpanel" aria-labelledby="dmh-download-tab-history" data-download-pane="history" tabindex="0" hidden>
+        <section class="dmh-settings-group" aria-labelledby="dmh-history-title">
+          <h3 class="dmh-settings-group-title" id="dmh-history-title">${textMarkup('下载记录')}</h3>
+          <div class="dmh-download-controls">
+            <button class="dmh-template-reset" id="dmh-export-downloads" type="button">${textMarkup('导出记录')}</button>
+            <button class="dmh-template-reset" id="dmh-import-downloads" type="button">${textMarkup('导入记录')}</button>
+            <button class="dmh-template-reset dmh-download-danger" id="dmh-clear-downloads" type="button">${textMarkup('清空记录')}</button>
+            <input id="dmh-import-download-file" type="file" accept=".json,application/json" hidden>
+          </div>
+          <label class="dmh-history-search" for="dmh-download-history-search">
+            <span class="dmh-setting-label">${textMarkup('搜索下载记录')}</span>
+            <input id="dmh-download-history-search" type="search" ${attributeMarkup('placeholder', '图片 ID 或文件名')}>
+          </label>
+          <p class="dmh-setting-help dmh-download-status" id="dmh-download-history-count"></p>
+          <ul class="dmh-download-history-list" id="dmh-download-history"></ul>
+          <div class="dmh-download-controls">
+            <button class="dmh-template-reset" id="dmh-history-more" type="button">${textMarkup('显示更多')}</button>
+          </div>
+        </section>
+      </section>
+      <section class="dmh-download-pane" id="dmh-download-pane-ugoira" role="tabpanel" aria-labelledby="dmh-download-tab-ugoira" data-download-pane="ugoira" tabindex="0" hidden>
+        <section class="dmh-settings-group" id="dmh-download-ugoira" aria-labelledby="dmh-download-ugoira-title">
+          <h3 class="dmh-settings-group-title" id="dmh-download-ugoira-title">${textMarkup('动图转换')}</h3>
+          ${state ? `<div class="dmh-ugoira-settings">${renderUgoiraSettings(state.ugoiraConvert)}</div>` : ''}
+        </section>
+      </section>
+      <p class="dmh-download-error" id="dmh-download-error" role="status" aria-live="polite"></p>
+    </div>
   </dialog>`;
 }
 
@@ -69,6 +121,38 @@ export function bindDownloadPanel(state: AppState): void {
   const dialog = get<HTMLDialogElement>('dmh-download-manager');
   const opener = get<HTMLButtonElement>('dmh-download-manager-open');
   if (!dialog || !opener) return;
+  type DownloadTab = 'manager' | 'history' | 'ugoira';
+  let activeTab: DownloadTab = 'manager';
+  const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const panes = Array.from(dialog.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+  const selectTab = (name: DownloadTab, focus = false) => {
+    activeTab = name;
+    for (const tab of tabs) {
+      const selected = tab.dataset.downloadTab === activeTab;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && focus) tab.focus();
+    }
+    for (const pane of panes) pane.hidden = pane.dataset.downloadPane !== activeTab;
+  };
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      const name = tab.dataset.downloadTab as DownloadTab | undefined;
+      if (name) selectTab(name);
+    });
+    tab.addEventListener('keydown', (event) => {
+      let next: number;
+      if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      const name = tabs[next]?.dataset.downloadTab as DownloadTab | undefined;
+      if (name) selectTab(name, true);
+    });
+  });
+  selectTab(activeTab);
   let historyLimit = 50;
   const error = (cause: unknown) => {
     const message = cause instanceof Error ? cause.message : String(cause);
@@ -142,7 +226,7 @@ export function bindDownloadPanel(state: AppState): void {
       const url = state.adapter.getPostUrl(failure.id);
       // 批量队列可能还在执行其他图片；是否禁用只看这一张是否正在重试下载。
       const disabled = downloads.isDownloading(failure.id);
-      return `<li><a target="_blank" rel="noopener noreferrer" href="${escapeHtml(url)}">#${escapeHtml(failure.id)}</a><div><span>${escapeHtml(failure.filename)}</span><small>${escapeHtml(t(failure.message))}</small></div><button type="button" data-dmh-retry-failed="${escapeHtml(failure.id)}"${disabled ? ' disabled' : ''}>${escapeHtml(t('重试'))}</button></li>`;
+      return `<li><a target="_blank" rel="noopener noreferrer" href="${escapeHtml(url)}">#${escapeHtml(failure.id)}</a><div><span>${escapeHtml(failure.filename)}</span><small>${escapeHtml(t(failure.message))}</small></div><button class="dmh-template-reset dmh-download-retry" type="button" data-dmh-retry-failed="${escapeHtml(failure.id)}"${disabled ? ' disabled' : ''}>${escapeHtml(t('重试'))}</button></li>`;
     }).join('');
     if (failureMore) failureMore.hidden = entries.length <= failureLimit;
   };

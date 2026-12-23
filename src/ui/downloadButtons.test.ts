@@ -23,7 +23,7 @@ function button(id = '') {
 }
 
 it('updates remounted cards and the current viewer with the panel closed, including failure and retry', async () => {
-  const dialog = { open: false, addEventListener: vi.fn() };
+  const dialog = { open: false, addEventListener: vi.fn(), querySelectorAll: vi.fn(() => []) };
   let card = button();
   const viewer = button('dmh-download');
   const querySelectorAll = vi.fn((selector: string) => [card.element, viewer.element].filter(el =>

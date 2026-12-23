@@ -217,45 +217,49 @@ export function installStyles(): void {
     #dmh-app.dmh-selecting-downloads .dmh-download-select { display: block; position: absolute; top: 8px; left: 8px; z-index: 3; width: 24px; height: 24px; margin: 0; accent-color: var(--dmh-accent); cursor: pointer; }
     #dmh-app.dmh-selecting-downloads .dmh-card.dmh-download-selected { outline: 4px solid var(--dmh-accent); outline-offset: -4px; }
     #dmh-app.dmh-selecting-downloads #dmh-download-manager-open { background: var(--dmh-accent); color: white; }
-    #dmh-download-manager { box-sizing: border-box; width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0 20px 18px; border: 1px solid var(--dmh-border); border-radius: 14px; background: var(--dmh-surface); color: var(--dmh-text); box-shadow: 0 12px 40px var(--dmh-shadow); overflow: auto; font-size: 14px; }
-    #dmh-download-manager::backdrop { background: var(--dmh-dialog-overlay); }
-    #dmh-download-manager header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; }
-    #dmh-download-manager h2, #dmh-download-manager h3 { margin: 0; color: var(--dmh-text-strong); font-weight: 650; font-size: 17px; }
-    #dmh-download-manager h2 { font-size: 20px; }
-    #dmh-download-manager section { padding: 14px 0; border-top: 1px solid var(--dmh-border); }
-    #dmh-download-manager p { margin: 8px 0; color: var(--dmh-text-muted); overflow-wrap: anywhere; }
-    #dmh-download-manager .dmh-download-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    #dmh-download-manager button { min-height: 36px; padding: 7px 12px; border: 1px solid var(--dmh-border); border-radius: 7px; background: var(--dmh-surface-muted); color: var(--dmh-text); cursor: pointer; font: inherit; }
-    #dmh-download-manager button:hover { background: var(--dmh-surface-hover); }
-    #dmh-download-manager button:disabled { cursor: not-allowed; opacity: .55; }
-    #dmh-download-manager button:focus-visible, #dmh-download-manager input:focus-visible { outline: 2px solid var(--dmh-accent); outline-offset: 2px; }
-    #dmh-download-manager #dmh-batch-selected, #dmh-download-manager #dmh-batch-loaded { background: var(--dmh-accent); border-color: var(--dmh-accent); color: white; }
-    #dmh-download-manager #dmh-download-manager-close { display: flex; align-items: center; justify-content: center; width: 38px; padding: 0; }
-    #dmh-download-manager-close svg { width: 22px; height: 22px; fill: currentColor; }
-    #dmh-download-manager #dmh-clear-downloads, #dmh-download-manager #dmh-download-error { color: var(--dmh-danger); }
-    #dmh-download-manager progress { width: 100%; accent-color: var(--dmh-accent); }
-    #dmh-download-manager .dmh-ugoira-settings { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-    #dmh-download-manager .dmh-ugoira-settings .dmh-setting-section { padding: 0; border: 0; }
-    #dmh-download-manager .dmh-ugoira-settings p { margin: 0; }
-    #dmh-download-failures h3, #dmh-download-failure-list small { color: var(--dmh-danger); }
-    #dmh-download-failure-list { list-style: none; margin: 6px 0; padding: 0; max-height: min(260px, 36dvh); overflow-y: auto; }
-    #dmh-download-failure-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 10px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--dmh-border-subtle); }
-    #dmh-download-failure-list a { color: var(--dmh-accent); font-weight: 600; }
+    #dmh-app .dmh-settings-editor.dmh-download-manager { width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); }
+    .dmh-download-tabs { display: flex; flex: 0 0 auto; gap: 4px; padding: 0 16px; overflow-x: auto; border-bottom: 1px solid var(--dmh-border-subtle); }
+    .dmh-download-tab { flex: 0 0 auto; min-height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; color: var(--dmh-text-muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .dmh-download-tab:hover { color: var(--dmh-text-strong); background: var(--dmh-surface-muted); }
+    .dmh-download-tab[aria-selected="true"] { color: var(--dmh-accent); border-bottom-color: var(--dmh-accent); }
+    .dmh-download-tab:focus-visible { outline: 2px solid var(--dmh-focus-ring); outline-offset: -3px; }
+    .dmh-download-content { display: flex; flex-direction: column; gap: 14px; }
+    .dmh-download-pane { display: flex; flex-direction: column; gap: 14px; }
+    .dmh-download-pane[hidden] { display: none; }
+    .dmh-download-pane:focus-visible { outline: 2px solid var(--dmh-focus-ring); outline-offset: -2px; }
+    .dmh-download-manager p { margin: 0; overflow-wrap: anywhere; }
+    .dmh-download-directory { color: var(--dmh-text-strong); font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+    .dmh-download-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .dmh-download-progress { display: flex; flex-direction: column; gap: 6px; }
+    .dmh-download-manager progress { width: 100%; accent-color: var(--dmh-accent); }
+    .dmh-download-status { color: var(--dmh-text-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+    #dmh-app .dmh-download-manager .dmh-template-reset:disabled, #dmh-app .dmh-download-manager .dmh-template-reset:disabled:hover { border-color: var(--dmh-border); background: var(--dmh-surface-muted); color: var(--dmh-text-strong); opacity: .55; cursor: not-allowed; }
+    #dmh-app .dmh-download-manager .dmh-template-reset.dmh-download-danger, #dmh-app .dmh-download-manager .dmh-template-reset.dmh-download-danger:hover { color: var(--dmh-danger); }
+    .dmh-history-search { display: flex; flex-direction: column; gap: 5px; }
+    .dmh-history-search input[type=search] { box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--dmh-border); border-radius: 6px; background: var(--dmh-surface); color: var(--dmh-text-strong); font: inherit; font-size: 13px; outline: 0; }
+    .dmh-history-search input[type=search]:focus { border-color: var(--dmh-accent); box-shadow: 0 0 0 3px var(--dmh-focus-shadow); }
+    #dmh-download-history, #dmh-download-failure-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+    #dmh-download-history { max-height: 240px; }
+    #dmh-download-failure-list { max-height: min(260px, 36dvh); }
+    #dmh-download-history li, #dmh-download-failure-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 10px; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--dmh-border-subtle); font-size: 13px; }
+    #dmh-download-history li:only-child { display: block; color: var(--dmh-text-muted); }
+    #dmh-download-history li span { overflow-wrap: anywhere; }
+    #dmh-download-history time { font-size: 12px; color: var(--dmh-text-muted); }
+    #dmh-download-history a, #dmh-download-failure-list a { color: var(--dmh-accent); font-weight: 600; }
     #dmh-download-failure-list div { display: grid; gap: 3px; overflow-wrap: anywhere; line-height: 1.4; }
-    #dmh-download-failure-list small { font-size: 13px; }
+    #dmh-download-failure-list small { color: var(--dmh-danger); font-size: 12px; }
+    #dmh-download-failure-list .dmh-download-retry { min-width: 56px; }
+    .dmh-ugoira-settings { display: flex; flex-direction: column; gap: 0; }
     @media (max-width: 480px) {
       #dmh-download-failure-list li { grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 8px; }
       #dmh-download-failure-list div { grid-column: 1; }
-      #dmh-download-failure-list button { grid-column: 2; grid-row: 1 / 3; }
+      #dmh-download-failure-list .dmh-download-retry { grid-column: 2; grid-row: 1 / 3; }
     }
-    #dmh-download-manager .dmh-history-search { display: grid; gap: 6px; margin: 12px 0; }
-    #dmh-download-manager input[type=search] { box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 10px; color: var(--dmh-text); background: var(--dmh-surface); border: 1px solid var(--dmh-border); border-radius: 6px; }
-    #dmh-download-history { list-style: none; padding: 0; margin: 6px 0; max-height: 220px; overflow-y: auto; }
-    #dmh-download-history li { display: grid; grid-template-columns: max-content minmax(0,1fr) max-content; gap: 10px; align-items: center; padding: 8px 2px; border-bottom: 1px solid var(--dmh-border-subtle); }
-    #dmh-download-history li span { overflow-wrap: anywhere; }
-    #dmh-download-history time { font-size: 12px; color: var(--dmh-text-muted); }
-    #dmh-download-history a { color: var(--dmh-accent); }
-    @media (max-width: 580px) { #dmh-download-history li { grid-template-columns: max-content minmax(0,1fr); } #dmh-download-history time { grid-column: 2; } #dmh-download-manager { padding-inline: 12px; } }
+    @media (max-width: 580px) {
+      #dmh-download-history li { grid-template-columns: max-content minmax(0, 1fr); }
+      #dmh-download-history time { grid-column: 2; }
+      #dmh-download-history li:only-child { display: block; }
+    }
     @keyframes dmh-download-spin { to { transform: rotate(360deg); } }
     .dmh-video-badge { position: absolute; top: 6px; right: 6px; padding: 2px 6px; color: #fff; font-size: 12px; border-radius: 4px; background: rgba(0,0,0,.62); }
     .dmh-message { padding: 24px; text-align: center; color: var(--dmh-text-muted); }
