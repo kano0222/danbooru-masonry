@@ -3,7 +3,15 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'preview-dist/**', 'node_modules/**', 'pnpm-lock.yaml'] },
+  {
+    ignores: [
+      'dist/**',
+      'preview-dist/**',
+      'node_modules/**',
+      'pnpm-lock.yaml',
+      'src/core/ugoiraWorker/toWebpWorker.js',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -19,6 +27,18 @@ export default tseslint.config(
     },
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
+    },
+  },
+  {
+    files: [
+      'src/core/ugoiraWorker/pngWorkerFragment.js',
+      'src/core/ugoiraWorker/webpWorkerFragment.js',
+    ],
+    languageOptions: {
+      globals: {
+        Module: 'readonly',
+        UPNG: 'readonly',
+      },
     },
   },
 );

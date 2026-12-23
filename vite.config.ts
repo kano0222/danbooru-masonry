@@ -35,7 +35,7 @@ export default defineConfig({
           'https://danbooru.donmai.us/',
           'https://danbooru.donmai.us/posts*',
         ],
-        grant: ['GM_openInTab', 'GM_download', 'GM_getValue', 'GM_setValue', 'GM_xmlhttpRequest'],
+        grant: ['GM_openInTab', 'GM_download', 'GM_getValue', 'GM_setValue', 'GM_xmlhttpRequest', 'unsafeWindow'],
         connect: ['danbooru.donmai.us', 'cdn.jsdelivr.net', 'cdn.donmai.us', 'pbs.twimg.com', 'i.pximg.net'],
         'run-at': 'document-end',
       },

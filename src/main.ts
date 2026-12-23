@@ -24,6 +24,9 @@ import {
   saveViewerWheelNavigation,
   type DownloadFilenameTemplates,
 } from './core/state';
+import { bindDownloadPanel } from './ui/downloads';
+import { bindUgoiraConvertSettings } from './ui/ugoiraSettings';
+import { downloads } from './core/downloads';
 import { installStyles } from './ui/styles';
 import { bindViewerLayout } from './ui/viewerLayout';
 import { bindSearchLibrary } from './ui/searchLibrary';
@@ -177,6 +180,7 @@ async function startMasonry(state: AppState, options: BootOptions): Promise<void
       ? undefined : state.adapter.readTagDetails?.(document, location.href);
     shellAttempted = true;
     renderShell(state);
+    bindDownloadPanel(state);
     bindShellEvents(state, initialTagDetails);
     bindViewerLayout(state);
     bindScrollControls(state);
@@ -224,6 +228,8 @@ async function startMasonry(state: AppState, options: BootOptions): Promise<void
 }
 
 function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null): void {
+  downloads.ugoiraSettings = state.ugoiraConvert;
+  bindUgoiraConvertSettings(state);
   bindSettingsEditors(state);
   byId('dmh-show-nsfw')?.addEventListener('change', (event) => {
     const hideNsfw = !(event.target as HTMLInputElement).checked;

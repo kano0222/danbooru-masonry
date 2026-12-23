@@ -2,7 +2,7 @@ import { boot } from '../src/main';
 import { localizeText, localizeAttribute, t } from '../src/ui/i18n';
 import { showSnackbar, showViewer } from '../src/core/viewer';
 import { PreviewAdapter } from './adapter';
-import { createPreviewPosts, popularSearches, translations } from './fixtures';
+import { createPreviewPosts, popularSearches, PREVIEW_UGOIRA_POST_ID, previewUgoiraMetadata, translations } from './fixtures';
 import { createPreviewFetch } from './requests';
 
 const pageUrl = new URL(location.href);
@@ -19,6 +19,8 @@ try {
   Object.assign(settings, JSON.parse(localStorage.getItem(storageKey) || '{}'));
 } catch { /* Defaults remain usable when browser storage is unavailable. */ }
 
+const nativeFetch = window.fetch.bind(window);
+
 // Userscript storage is isolated from the real extension and other local applications.
 Object.assign(globalThis, {
   GM_getValue: <T>(name: string, defaultValue?: T): T =>
@@ -27,11 +29,21 @@ Object.assign(globalThis, {
     settings[name] = structuredClone(value);
     try { localStorage.setItem(storageKey, JSON.stringify(settings)); } catch { /* Session only. */ }
   },
+  GM_xmlhttpRequest: (details: { url: string; onload?: (response: { status: number; response: Blob }) => void; onerror?: () => void }) => {
+    const url = new URL(details.url, pageUrl);
+    if (url.origin !== pageUrl.origin || !posts.some(post => post.fileUrl === url.href)) {
+      details.onerror?.();
+      return;
+    }
+    void nativeFetch(url.href).then(async response => {
+      details.onload?.({ status: response.status, response: await response.blob() });
+    }).catch(() => details.onerror?.());
+  },
   GM_openInTab: (url: string) => window.open(url, '_blank', 'noreferrer'),
   GM_download: (details: Parameters<typeof GM_download>[0]) => {
     if (typeof details === 'string') return;
     const url = new URL(details.url, pageUrl);
-    if (url.origin !== pageUrl.origin || !posts.some((post) => post.fileUrl === url.href)) {
+    if (url.protocol !== 'blob:' && (url.origin !== pageUrl.origin || !posts.some((post) => post.fileUrl === url.href))) {
       details.onerror?.(new Error('Only local preview images can be downloaded'));
       return;
     }
@@ -51,6 +63,7 @@ window.fetch = createPreviewFetch({
   origin: location.origin, translations, popular: popularSearches,
   readBlacklist: () => GM_getValue('blacklistText', 'spoilers'),
   saveBlacklist: (text) => GM_setValue('blacklistText', text),
+  mediaMetadata: { [PREVIEW_UGOIRA_POST_ID]: previewUgoiraMetadata },
 });
 
 const requestedPost = location.hash.match(/^#post-(\d+)$/)?.[1];

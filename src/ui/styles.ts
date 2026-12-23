@@ -208,6 +208,54 @@ export function installStyles(): void {
     #dmh-app .dmh-card-actions .dmh-card-action.dmh-favorited { color: var(--dmh-favorite); }
     #dmh-app .dmh-card-actions .dmh-card-action.dmh-download-loading svg { opacity: 0; }
     #dmh-app .dmh-card-actions .dmh-card-action.dmh-download-loading::after { content: ''; position: absolute; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: dmh-download-spin .75s linear infinite; }
+    #dmh-app .dmh-card-actions .dmh-card-action.dmh-downloaded, #dmh-app .dmh-viewer-button.dmh-downloaded { background: #14753f !important; color: white; }
+    #dmh-app .dmh-card-actions .dmh-card-action.dmh-download-failed, #dmh-app .dmh-viewer-button.dmh-download-failed { background: #b4232e !important; color: white; }
+    #dmh-app .dmh-card-actions .dmh-card-action.dmh-download-failed:focus-visible { outline: 2px solid white; outline-offset: -4px; }
+    #dmh-download-failure-badge { position: absolute; top: -3px; right: -4px; min-width: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 10px; color: white; background: #b4232e; font-size: 11px; font-weight: 700; line-height: 18px; pointer-events: none; }
+    #dmh-download-failure-badge[hidden], #dmh-download-failures[hidden] { display: none; }
+    #dmh-app .dmh-download-select { display: none; }
+    #dmh-app.dmh-selecting-downloads .dmh-download-select { display: block; position: absolute; top: 8px; left: 8px; z-index: 3; width: 24px; height: 24px; margin: 0; accent-color: var(--dmh-accent); cursor: pointer; }
+    #dmh-app.dmh-selecting-downloads .dmh-card.dmh-download-selected { outline: 4px solid var(--dmh-accent); outline-offset: -4px; }
+    #dmh-app.dmh-selecting-downloads #dmh-download-manager-open { background: var(--dmh-accent); color: white; }
+    #dmh-download-manager { box-sizing: border-box; width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0 20px 18px; border: 1px solid var(--dmh-border); border-radius: 14px; background: var(--dmh-surface); color: var(--dmh-text); box-shadow: 0 12px 40px var(--dmh-shadow); overflow: auto; font-size: 14px; }
+    #dmh-download-manager::backdrop { background: var(--dmh-dialog-overlay); }
+    #dmh-download-manager header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; }
+    #dmh-download-manager h2, #dmh-download-manager h3 { margin: 0; color: var(--dmh-text-strong); font-weight: 650; font-size: 17px; }
+    #dmh-download-manager h2 { font-size: 20px; }
+    #dmh-download-manager section { padding: 14px 0; border-top: 1px solid var(--dmh-border); }
+    #dmh-download-manager p { margin: 8px 0; color: var(--dmh-text-muted); overflow-wrap: anywhere; }
+    #dmh-download-manager .dmh-download-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    #dmh-download-manager button { min-height: 36px; padding: 7px 12px; border: 1px solid var(--dmh-border); border-radius: 7px; background: var(--dmh-surface-muted); color: var(--dmh-text); cursor: pointer; font: inherit; }
+    #dmh-download-manager button:hover { background: var(--dmh-surface-hover); }
+    #dmh-download-manager button:disabled { cursor: not-allowed; opacity: .55; }
+    #dmh-download-manager button:focus-visible, #dmh-download-manager input:focus-visible { outline: 2px solid var(--dmh-accent); outline-offset: 2px; }
+    #dmh-download-manager #dmh-batch-selected, #dmh-download-manager #dmh-batch-loaded { background: var(--dmh-accent); border-color: var(--dmh-accent); color: white; }
+    #dmh-download-manager #dmh-download-manager-close { display: flex; align-items: center; justify-content: center; width: 38px; padding: 0; }
+    #dmh-download-manager-close svg { width: 22px; height: 22px; fill: currentColor; }
+    #dmh-download-manager #dmh-clear-downloads, #dmh-download-manager #dmh-download-error { color: var(--dmh-danger); }
+    #dmh-download-manager progress { width: 100%; accent-color: var(--dmh-accent); }
+    #dmh-download-manager .dmh-ugoira-settings { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+    #dmh-download-manager .dmh-ugoira-settings .dmh-setting-section { padding: 0; border: 0; }
+    #dmh-download-manager .dmh-ugoira-settings p { margin: 0; }
+    #dmh-download-failures h3, #dmh-download-failure-list small { color: var(--dmh-danger); }
+    #dmh-download-failure-list { list-style: none; margin: 6px 0; padding: 0; max-height: min(260px, 36dvh); overflow-y: auto; }
+    #dmh-download-failure-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 10px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--dmh-border-subtle); }
+    #dmh-download-failure-list a { color: var(--dmh-accent); font-weight: 600; }
+    #dmh-download-failure-list div { display: grid; gap: 3px; overflow-wrap: anywhere; line-height: 1.4; }
+    #dmh-download-failure-list small { font-size: 13px; }
+    @media (max-width: 480px) {
+      #dmh-download-failure-list li { grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 8px; }
+      #dmh-download-failure-list div { grid-column: 1; }
+      #dmh-download-failure-list button { grid-column: 2; grid-row: 1 / 3; }
+    }
+    #dmh-download-manager .dmh-history-search { display: grid; gap: 6px; margin: 12px 0; }
+    #dmh-download-manager input[type=search] { box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 10px; color: var(--dmh-text); background: var(--dmh-surface); border: 1px solid var(--dmh-border); border-radius: 6px; }
+    #dmh-download-history { list-style: none; padding: 0; margin: 6px 0; max-height: 220px; overflow-y: auto; }
+    #dmh-download-history li { display: grid; grid-template-columns: max-content minmax(0,1fr) max-content; gap: 10px; align-items: center; padding: 8px 2px; border-bottom: 1px solid var(--dmh-border-subtle); }
+    #dmh-download-history li span { overflow-wrap: anywhere; }
+    #dmh-download-history time { font-size: 12px; color: var(--dmh-text-muted); }
+    #dmh-download-history a { color: var(--dmh-accent); }
+    @media (max-width: 580px) { #dmh-download-history li { grid-template-columns: max-content minmax(0,1fr); } #dmh-download-history time { grid-column: 2; } #dmh-download-manager { padding-inline: 12px; } }
     @keyframes dmh-download-spin { to { transform: rotate(360deg); } }
     .dmh-video-badge { position: absolute; top: 6px; right: 6px; padding: 2px 6px; color: #fff; font-size: 12px; border-radius: 4px; background: rgba(0,0,0,.62); }
     .dmh-message { padding: 24px; text-align: center; color: var(--dmh-text-muted); }
@@ -299,6 +347,8 @@ export function installStyles(): void {
     .dmh-setting-select option { font: 700 13px Arial, "Helvetica Neue", sans-serif; }
     .dmh-setting-select:focus-visible { border-color: var(--dmh-accent); box-shadow: 0 0 0 3px var(--dmh-focus-shadow); }
     .dmh-setting-select-full { width: 100%; }
+    .dmh-setting-number { width: 96px; height: 34px; padding: 0 10px; border: 1px solid var(--dmh-border); border-radius: 6px; background: var(--dmh-surface); color: var(--dmh-text-strong); font: 700 13px Arial, "Helvetica Neue", sans-serif; outline: 0; }
+    .dmh-setting-number:focus-visible { border-color: var(--dmh-accent); box-shadow: 0 0 0 3px var(--dmh-focus-shadow); }
     .dmh-tag-click-select { width: 210px; }
     .dmh-setting-switch { display: inline-flex; flex: 0 0 auto; align-items: center; width: 48px; height: 28px; cursor: pointer; }
     .dmh-setting-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
@@ -496,7 +546,13 @@ export function installStyles(): void {
     html, body, .dmh-topbar { transition: background-color .16s ease, border-color .16s ease; }
     @media (max-width: 980px) { .dmh-title { display: none; } .dmh-brand { gap: 0; } }
     @media (max-width: 760px) { .dmh-settings-panel { width: min(480px, calc(100vw - 24px)); } .dmh-settings-content { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; } .dmh-settings-group-masonry { grid-row: auto; } }
-    @media (max-width: 380px) { #dmh-app .dmh-brand .dmh-page-label { display: none; } .dmh-settings-group { padding: 10px; } .dmh-settings-group .dmh-setting-row:has(select) { flex-direction: column; align-items: stretch; gap: 8px; } .dmh-settings-group .dmh-setting-row:has(select) .dmh-setting-copy { flex-basis: auto; } .dmh-settings-group .dmh-setting-select { width: 100%; } }
+    @media (max-width: 380px) { #dmh-app .dmh-brand .dmh-page-label { display: none; } #dmh-app .dmh-toolbar-actions { gap: 4px; } #dmh-app .dmh-toolbar-actions .dmh-icon-button { width: 30px; min-width: 30px; height: 32px; } .dmh-settings-group { padding: 10px; } .dmh-settings-group .dmh-setting-row:has(select) { flex-direction: column; align-items: stretch; gap: 8px; } .dmh-settings-group .dmh-setting-row:has(select) .dmh-setting-copy { flex-basis: auto; } .dmh-settings-group .dmh-setting-select { width: 100%; } }
+    @media (min-width: 761px) and (max-width: 1100px) {
+      /* 下载管理入口加入工具栏后压低按钮尺寸，避免中等宽度挤压搜索框。 */
+      #dmh-app .dmh-toolbar-actions { gap: 4px; }
+      #dmh-app .dmh-toolbar-actions .dmh-icon-button { width: 32px; min-width: 32px; }
+      #dmh-app .dmh-toolbar-actions .dmh-status { min-width: 0; max-width: 72px; }
+    }
     @media (max-width: 760px) { .dmh-toolbar-content { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; padding: 8px 10px; } .dmh-search { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; } .dmh-status { display: none; } .dmh-grid { margin-top: 108px; } #dmh-app .dmh-back-to-top { right: 16px; bottom: 16px; width: 40px; height: 40px; } .dmh-viewer-info { max-width: calc(100vw - 96px); max-height: calc(100vh - 104px); font-size: 12px; } .dmh-viewer-actions { flex-wrap: wrap; max-width: calc(100vw - 120px); } .dmh-viewer-button { width: 34px; height: 34px; } .dmh-viewer-button svg { width: 19px; height: 19px; } .dmh-viewer-nav { width: 50px; height: 50px; font-size: 26px; } .dmh-viewer-prev { left: 12px; } .dmh-viewer-next { right: 12px; } }
     @media (max-width: 760px) {
       .dmh-viewer[data-toolbar-position="bottom"] { --dmh-info-width: min(360px, calc(100vw - 124px)); }

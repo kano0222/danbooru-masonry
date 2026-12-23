@@ -96,31 +96,47 @@ export const popularSearches: [string, number][] = [
   ['flower', 6420], ['city', 5310], ['dress', 4280], ['scenery', 3160],
 ];
 
+export const PREVIEW_UGOIRA_POST_ID = '9000060';
+export const previewUgoiraMetadata = {
+  media_metadata: {
+    metadata: {
+      'File:FileType': 'ZIP',
+      'Ugoira:FrameRate': 10,
+      'Ugoira:FrameCount': 3,
+      'Ugoira:FrameDelays': [100, 100, 100],
+      'Ugoira:FrameMimeType': 'image/png',
+    },
+  },
+};
+
 // Artwork/source metadata comes from the existing preview. Tags, scores, ratings and uploader IDs are illustrative.
 export function createPreviewPosts(baseUrl: string): Post[] {
   return Array.from({ length: 60 }, (_, index) => {
     const image = previewImages[index % previewImages.length];
+    const isUgoira = index === 59;
     const artist = index % 10 === 0 ? 'shiraishi_jougi'
       : index % 10 < 6 ? 'hiten' : index % 10 < 9 ? 'ashima' : 'kamiyuu';
     const general = ['1girl', 'solo', 'landscape', 'outdoors', 'sky',
       ...(index % 2 ? ['long_hair', 'dress', 'looking_at_viewer'] : ['clouds', 'scenery', 'blue_sky']),
       ...(index % 3 === 0 ? ['flower'] : []),
-      ...(index % 4 === 0 ? ['city', 'night'] : [])];
+      ...(index % 4 === 0 ? ['city', 'night'] : []),
+      ...(isUgoira ? ['ugoira'] : [])];
     const tagGroups = {
       artist: [artist], copyright: ['original'], character: ['preview_character'],
       general, meta: ['highres'],
     };
     const imageUrl = new URL(`image/${image.file}`, baseUrl).toString();
+    const fileUrl = isUgoira ? new URL('ugoira.zip', baseUrl).toString() : imageUrl;
     return {
       id: String(9000001 + index), raw: { uploader_id: 800001 + index % 3 },
-      fileUrl: imageUrl, largeUrl: imageUrl, sampleUrl: imageUrl,
+      fileUrl, largeUrl: imageUrl, sampleUrl: imageUrl,
       previewUrl: imageUrl, thumbnailUrl: imageUrl, listUrl: imageUrl, viewerUrl: imageUrl,
       playbackUrl: '', width: image.width, height: image.height,
       aspectRatio: image.width / image.height,
       tags: Object.values(tagGroups).flat(), tagGroups,
       rating: index % 5 === 4 ? 's' : 'g', score: 80 + (index * 137) % 2400,
       source: `https://x.com/${image.handle}/status/${image.statusId}`,
-      fileExt: 'jpg', isVideo: false, isUgoira: false,
+      fileExt: isUgoira ? 'zip' : 'jpg', isVideo: false, isUgoira,
       favorited: index % 4 === 0, available: true,
     };
   });

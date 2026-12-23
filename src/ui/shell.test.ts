@@ -56,6 +56,11 @@ describe('theme settings', () => {
     }
     expect(panel.match(/type="checkbox"/g)).toHaveLength(8);
     expect(panel.match(/<select /g)).toHaveLength(5);
+    expect(panel).not.toContain('dmh-ugoira-format');
+    const downloadStart = html.indexOf('id="dmh-download-manager"');
+    const downloadPanel = html.slice(downloadStart, html.indexOf('</dialog>', downloadStart));
+    expect(downloadPanel).toContain('id="dmh-download-ugoira"');
+    expect(downloadPanel).toContain('id="dmh-ugoira-format"');
     for (const editor of ['blacklist', 'download']) {
       expect(panel).toContain(`id="dmh-${editor}-editor-open"`);
       expect(panel).not.toContain(`id="dmh-${editor}-editor"`);

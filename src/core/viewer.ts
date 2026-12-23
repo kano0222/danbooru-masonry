@@ -1,4 +1,6 @@
 import { t, localizeText, localizeAttribute, textMarkup } from '../ui/i18n';
+import { downloads } from './downloads';
+import { updateDownloadButton } from '../ui/downloadButtons';
 import { getPostUploaderId } from './blacklist';
 import { getViewerTags, getTagSearchUrl } from './viewerTags';
 import type { Post } from '../adapters/types';
@@ -14,7 +16,6 @@ import { escapeAttr, escapeHtml } from '../utils/escape';
 import { byId, openInTab } from '../utils/dom';
 import { isHttpUrl } from '../utils/url';
 import { getPostThumbnailUrl } from './postImage';
-import { beginDownload, bindDownloadButton } from './downloadState';
 import {
   clearViewerImages,
   forgetViewerImage,
@@ -96,7 +97,8 @@ export function showViewer(state: AppState, index: number): void {
     }
   }
 
-  bindDownloadButton(byId('dmh-download'), post.id);
+  const downloadButton = byId('dmh-download');
+  if (downloadButton) updateDownloadButton(downloadButton, post.id);
   refreshViewerTags(state);
   const cachedFavoriteState = state.favoriteStateCache.get(post.id);
   if (cachedFavoriteState !== undefined) {
@@ -236,32 +238,20 @@ export function downloadPost(
   post: Post | undefined,
   filenameTemplates: DownloadFilenameTemplates = DEFAULT_DOWNLOAD_FILENAME_TEMPLATES,
 ): void {
-  const url = post?.fileUrl || post?.viewerUrl || '';
-  if (!post || !isHttpUrl(url)) return;
+  if (!post || !isHttpUrl(post.fileUrl || post.viewerUrl)) return;
+  if (downloads.isDownloading(post.id)) return;
+  const alreadyDownloaded = downloads.has(post.id);
+  if (alreadyDownloaded && !window.confirm(t('该图片已下载，是否重新下载？'))) return;
   const name = buildDownloadFilename(post, filenameTemplates);
-  const finish = beginDownload(post.id);
-  if (!finish) return;
-  try {
-    GM_download({
-      url,
-      name,
-      onload: finish,
-      onerror: (error) => {
-        if (!finish() || isDownloadCanceled(error)) return;
-        console.warn('[Danbooru Masonry] download failed:', error);
-        showSnackbar('下载失败');
-      },
-      ontimeout: () => {
-        if (!finish()) return;
-        console.warn('[Danbooru Masonry] download timed out');
-        showSnackbar('下载超时，请稍后重试。');
-      },
-    });
-  } catch (error) {
-    if (!finish()) return;
-    console.warn('[Danbooru Masonry] download failed:', error);
-    showSnackbar('下载失败');
-  }
+  const task = alreadyDownloaded
+    ? downloads.redownload(post, name)
+    : downloads.download(post, name);
+  void task.then(() => {
+    if (downloads.persistenceError) showSnackbar(downloads.persistenceError);
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'AbortError') return;
+    showSnackbar(error instanceof Error ? error.message : '下载失败');
+  });
 }
 
 export function onViewerMediaClick(state: AppState, event: Event): void {
@@ -531,7 +521,7 @@ interface DownloadFilenameContext {
   ext: string;
 }
 
-function buildDownloadFilename(post: Post, filenameTemplates: DownloadFilenameTemplates): string {
+export function buildDownloadFilename(post: Post, filenameTemplates: DownloadFilenameTemplates): string {
   const context = buildDownloadFilenameContext(post);
   const template =
     filenameTemplates[context.platform] ||
@@ -691,14 +681,6 @@ function renderDownloadFilenameTemplate(
 
 function sanitizeFilenameToken(value: string): string {
   return value ? sanitizeFilenamePart(value) : '';
-}
-
-function isDownloadCanceled(error: unknown): boolean {
-  const value =
-    error && typeof error === 'object' && 'error' in error
-      ? String((error as { error?: unknown }).error || '')
-      : String(error || '');
-  return /cancel|abort|not_succeeded/i.test(value);
 }
 
 function extensionFromUrl(value: string): string {

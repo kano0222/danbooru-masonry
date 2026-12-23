@@ -18,20 +18,20 @@ describe('download template validation and rendering', () => {
     expect(previewDownloadFilenameTemplate('{postid}')).toBe('67890.png');
     expect(previewDownloadFilenameTemplate('x'.repeat(220) + '.{ext}')).toMatch(/\.png$/);
   });
-  it('uses the same renderer for the example and actual download', () => {
+  it('uses the same renderer for the example and actual download', async () => {
     const download = vi.fn(); vi.stubGlobal('GM_download', download);
     const post = normalizePost({ id: 67890, file_url: 'https://cdn.donmai.us/sample.png', file_ext: 'png', tag_string_artist: '作者名称' }, 'https://danbooru.donmai.us');
     downloadPost(post, { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, danbooru: '{artist}_{postid}.{ext}' });
-    download.mock.calls[0][0].onload();
+    await vi.waitFor(() => expect(download).toHaveBeenCalled());
     expect(download.mock.calls[0][0].name).toBe(previewDownloadFilenameTemplate('{artist}_{postid}.{ext}'));
   });
 });
 
-it('preserves the basename of legacy fixed-extension templates but uses the real type', () => {
+it('preserves the basename of legacy fixed-extension templates but uses the real type', async () => {
   const download = vi.fn(); vi.stubGlobal('GM_download', download);
   const post = normalizePost({ id: 1, file_url: 'https://cdn.donmai.us/a.png', file_ext: 'png' }, 'https://danbooru.donmai.us');
   downloadPost(post, { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, danbooru: 'legacy_{postid}.jpg' });
-  download.mock.calls[0][0].onload();
+  await vi.waitFor(() => expect(download).toHaveBeenCalled());
   expect(download.mock.calls[0][0].name).toBe('legacy_1.png');
 });
 
