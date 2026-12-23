@@ -183,6 +183,7 @@ export function installStyles(): void {
     #dmh-app .dmh-back-to-top:focus-visible { outline: 2px solid var(--dmh-focus-ring); outline-offset: 2px; }
     .dmh-back-to-top svg { width: 23px; height: 23px; }
     .dmh-card { position: absolute; width: ${CARD_WIDTH}px; overflow: hidden; border-radius: 6px; background: var(--dmh-card-placeholder); box-shadow: 0 1px 2px var(--dmh-shadow); transition: left .18s ease, top .18s ease, width .18s ease; }
+    #dmh-grid[data-virtualized="true"] .dmh-card { transition: none; }
     .dmh-card img { display: block; width: 100%; height: 100%; object-fit: cover; background: var(--dmh-card-placeholder); pointer-events: none; }
     .dmh-card.dmh-long-image img { object-position: center top; }
     #dmh-grid[data-layout="virtual"] .dmh-card { transition: none; }
