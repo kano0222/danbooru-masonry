@@ -77,6 +77,7 @@ import {
   renderViewerBlacklistChoices,
   setViewerTagsOpen,
   favoriteCurrentPost,
+  getActiveViewerPost,
   onViewerImageDoubleClick,
   onViewerMediaClick,
   onViewerWheel,
@@ -862,7 +863,7 @@ function setBlacklistControlsDisabled(disabled: boolean): void {
 }
 
 function refreshPostsForBlacklist(state: AppState): void {
-  const viewerPostId = isViewerOpen() ? state.posts[state.viewerIndex]?.id || '' : '';
+  const viewerPostId = isViewerOpen() ? getActiveViewerPost(state)?.id || '' : '';
   state.posts = filterBlacklistedPosts(state.sourcePosts, state.blacklist);
   const grid = byId('dmh-grid');
   if (grid) grid.innerHTML = '';
@@ -888,7 +889,9 @@ function currentUserId(): string {
 
 function updatePageParam(state: AppState, page: number): void {
   const url = new URL(state.adapter.getPostsPageUrl(state.tags, page));
-  const viewerPostId = isViewerOpen() ? state.posts[state.viewerIndex]?.id : undefined;
+  const viewerPostId = isViewerOpen() && !state.viewerPost
+    ? getActiveViewerPost(state)?.id
+    : undefined;
   history.replaceState(
     createMasonryHistoryState(state, viewerPostId), '', url.toString(),
   );
@@ -1013,6 +1016,7 @@ function handleHistoryNavigation(state: AppState, event: PopStateEvent): void {
   state.postPages = new Map(snapshot.postPages);
   state.done = snapshot.done;
   state.viewerIndex = -1;
+  state.viewerPost = null;
   setText('dmh-total-pages', state.totalPages === null ? '…' : String(state.totalPages));
   if (state.totalPages === null) void loadTotalPages(state, state.requestToken);
   const tagsInput = byId<HTMLInputElement>('dmh-tags');
@@ -1095,6 +1099,10 @@ function syncViewerHistory(state: AppState, postId: string): void {
 }
 
 function closeViewerFromHistory(state: AppState): void {
+  if (state.viewerPost) {
+    closeViewer(state);
+    return;
+  }
   const current = getMasonryHistoryEntry(history.state);
   if (current?.viewerPostId && current.key === state.historyKey) {
     history.back();

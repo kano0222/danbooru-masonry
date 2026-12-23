@@ -5,6 +5,7 @@ import {
   DownloadManager,
   type DownloadHistoryStore,
   type DownloadManagerOptions,
+  type DownloadProgress,
   type DownloadRecord,
   type FsaDirectoryHandle,
   type FsaFileHandle,
@@ -164,6 +165,7 @@ interface GmDownloadDetailsLike {
   url: string;
   name?: string;
   saveAs?: boolean;
+  onprogress?: (event: { loaded?: unknown; total?: unknown; lengthComputable?: unknown }) => void;
   onload?: () => void;
   onerror?: (error?: unknown) => void;
   ontimeout?: () => void;
@@ -183,6 +185,7 @@ interface GmXhrDetailsLike {
   url: string;
   responseType?: string;
   timeout?: number;
+  onprogress?: (event: { loaded?: unknown; total?: unknown; lengthComputable?: unknown }) => void;
   onload?: (response: { status: number; response?: unknown }) => void;
   onerror?: () => void;
   ontimeout?: () => void;
@@ -873,6 +876,195 @@ describe('DownloadManager.redownload', () => {
     expect(manager.records).toHaveLength(1);
     expect(store.records).toHaveLength(1);
     expect(manager.has('1')).toBe(true);
+  });
+});
+
+describe('DownloadManager progress and failure queue state', () => {
+  it('reports GM_download byte progress and clears it after completion', async () => {
+    const { manager, gm } = createManager();
+    const snapshots: DownloadProgress[] = [];
+    manager.subscribe((change) => {
+      if (change && 'progress' in change && change.progress) {
+        const current = manager.progressFor('50');
+        if (current) snapshots.push(current);
+      }
+    });
+    const promise = manager.download(makePost({ id: '50' }), '50.png');
+
+    expect(manager.progressFor('50')).toMatchObject({
+      postId: '50',
+      filename: '50.png',
+      phase: 'downloading',
+      loaded: 0,
+      total: 0,
+      lengthComputable: false,
+    });
+    expect(manager.activeProgress()).toHaveLength(1);
+    await tick();
+    expect(gm.calls[0].onprogress).toBeTypeOf('function');
+    gm.calls[0].onprogress?.({ loaded: 512, total: 0, lengthComputable: false });
+    expect(manager.progressFor('50')).toMatchObject({ loaded: 512, total: 0 });
+    gm.calls[0].onprogress?.({ loaded: 512, total: 1024, lengthComputable: true });
+    expect(manager.progressFor('50')).toMatchObject({
+      loaded: 512,
+      total: 1024,
+      lengthComputable: true,
+    });
+    expect(snapshots.at(-1)).toMatchObject({ loaded: 512, total: 1024 });
+
+    gm.calls[0].onload?.();
+    await expect(promise).resolves.toBe('downloaded');
+    expect(manager.progressFor('50')).toBeUndefined();
+    expect(manager.activeProgress()).toEqual([]);
+  });
+
+  it('reports directory download progress from GM_xmlhttpRequest', async () => {
+    const directory = new FakeDirectoryHandle('downloads');
+    const xhrCalls: GmXhrDetailsLike[] = [];
+    const manager = new DownloadManager({
+      store: new MemoryStore(),
+      showDirectoryPicker: async () => directory,
+      gmXmlHttpRequest: (details) => {
+        xhrCalls.push(details);
+        return {};
+      },
+      broadcastChannel: null,
+    });
+    await manager.chooseDirectory();
+    const promise = manager.download(makePost({ id: '3' }), '3.png');
+    await tick();
+
+    expect(xhrCalls[0]?.onprogress).toBeTypeOf('function');
+    xhrCalls[0].onprogress?.({ loaded: 256, total: 1024, lengthComputable: true });
+    expect(manager.progressFor('3')).toMatchObject({
+      phase: 'downloading',
+      loaded: 256,
+      total: 1024,
+      lengthComputable: true,
+    });
+    xhrCalls[0].onload?.({ status: 200, response: new Blob(['image']) });
+    await expect(promise).resolves.toBe('downloaded');
+    expect(manager.progressFor('3')).toBeUndefined();
+  });
+
+  it('switches to converting and reports converter progress', async () => {
+    const holder: { manager?: DownloadManager } = {};
+    let seenPhase: string | undefined;
+    let seenPercent: number | null | undefined;
+    const convertUgoira = vi.fn(async (task: UgoiraConvertTask) => {
+      seenPhase = holder.manager?.progressFor('21')?.phase;
+      task.onProgress?.(40);
+      seenPercent = holder.manager?.progressFor('21')?.conversionProgress;
+      return new Blob(['gif'], { type: 'image/gif' });
+    });
+    const { manager, gm } = createManager({ convertUgoira });
+    holder.manager = manager;
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' };
+    const promise = manager.download(
+      makePost({ id: '21', isUgoira: true, fileExt: 'zip' }),
+      '21.zip',
+    );
+    for (let index = 0; index < 5; index += 1) await tick();
+
+    expect(seenPhase).toBe('converting');
+    expect(seenPercent).toBe(40);
+    expect(manager.progressFor('21')).toMatchObject({
+      phase: 'saving',
+      conversionProgress: null,
+    });
+    expect(gm.calls[0].name).toBe('21.gif');
+    gm.calls[0].onload?.();
+    await expect(promise).resolves.toBe('downloaded');
+    expect(manager.progressFor('21')).toBeUndefined();
+  });
+
+  it('moves a failed batch item to completed after a successful retry', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { manager, gm } = createManager();
+    const batch = manager.downloadBatch([
+      { post: makePost({ id: '1' }), filename: '1.png' },
+      { post: makePost({ id: '2' }), filename: '2.png' },
+    ]);
+    await tick();
+    gm.calls[0].onerror?.({ error: 'boom' });
+    await tick();
+    gm.calls[1].onload?.();
+    await batch;
+    expect(manager.batch).toMatchObject({
+      total: 2,
+      completed: 1,
+      failed: 1,
+      ignored: 0,
+    });
+
+    const retry = manager.retryFailed('1');
+    await tick();
+    gm.calls[2].onload?.();
+    await expect(retry).resolves.toBe('downloaded');
+
+    expect(manager.failures.has('1')).toBe(false);
+    expect(manager.batch).toMatchObject({
+      total: 2,
+      completed: 2,
+      failed: 0,
+      ignored: 0,
+    });
+  });
+
+  it('dismisses a failed batch item without losing processed progress', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { manager, gm } = createManager();
+    const batch = manager.downloadBatch([{ post: makePost({ id: '7' }), filename: '7.png' }]);
+    await tick();
+    gm.calls[0].onerror?.({ error: 'boom' });
+    await batch;
+    expect(manager.batch).toMatchObject({ failed: 1, ignored: 0 });
+
+    expect(manager.dismissFailure('7')).toBe(true);
+    expect(manager.failures.has('7')).toBe(false);
+    expect(manager.batch).toMatchObject({
+      total: 1,
+      completed: 0,
+      failed: 0,
+      ignored: 1,
+    });
+    expect(manager.dismissFailure('7')).toBe(false);
+  });
+
+  it('does not dismiss a failure while its retry is in flight', async () => {
+    const { manager, gm } = createManager();
+    const first = manager.download(makePost({ id: '8' }), '8.png');
+    await tick();
+    gm.calls[0].onerror?.({ error: 'boom' });
+    await expect(first).rejects.toThrow('下载失败');
+
+    const retry = manager.retryFailed('8');
+    await tick();
+    expect(manager.isDownloading('8')).toBe(true);
+    expect(manager.dismissFailure('8')).toBe(false);
+    gm.calls[1].onload?.();
+    await expect(retry).resolves.toBe('downloaded');
+    expect(manager.failures.has('8')).toBe(false);
+  });
+
+  it('counts a dismissed item as failed again when a later attempt fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { manager, gm } = createManager();
+    const post = makePost({ id: '6' });
+    const batch = manager.downloadBatch([{ post, filename: '6.png' }]);
+    await tick();
+    gm.calls[0].onerror?.({ error: 'boom' });
+    await batch;
+    expect(manager.dismissFailure('6')).toBe(true);
+    expect(manager.batch).toMatchObject({ failed: 0, ignored: 1 });
+
+    const again = manager.download(post, '6.png');
+    await tick();
+    expect(manager.dismissFailure('6')).toBe(false);
+    gm.calls[1].onerror?.({ error: 'boom' });
+    await expect(again).rejects.toThrow('下载失败');
+    expect(manager.batch).toMatchObject({ failed: 1, ignored: 0 });
+    expect(manager.failures.has('6')).toBe(true);
   });
 });
 

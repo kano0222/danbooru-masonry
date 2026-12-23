@@ -4,6 +4,7 @@ import { updateDownloadButton } from '../ui/downloadButtons';
 import { getPostUploaderId } from './blacklist';
 import { getViewerTags, getTagSearchUrl } from './viewerTags';
 import type { Post } from '../adapters/types';
+import { getPostLoadError } from '../api/posts';
 import {
   DEFAULT_DOWNLOAD_FILENAME_TEMPLATES,
   saveViewerTagsOpen,
@@ -23,10 +24,61 @@ import {
   preloadViewerImages,
 } from './viewerPreload';
 
+let viewerPostRequest = 0;
+
+/** 当前查看器显示的帖子：优先临时外部帖子，否则取瀑布流中的当前索引。 */
+export function getActiveViewerPost(state: AppState): Post | undefined {
+  return state.viewerPost ?? state.posts[state.viewerIndex];
+}
+
 export function showViewer(state: AppState, index: number): void {
   if (index < 0 || index >= state.posts.length) return;
-  const post = state.posts[index];
+  viewerPostRequest += 1;
+  state.viewerPost = null;
   state.viewerIndex = index;
+  presentViewerPost(state, state.posts[index], true);
+}
+
+/** 通过帖子 ID 打开查看器：已加载就直接显示，否则按 ID 获取后作为临时帖子查看。 */
+export async function openPostInViewer(state: AppState, postId: string): Promise<boolean> {
+  const id = postId.trim();
+  if (!id) return false;
+  const loadedIndex = state.posts.findIndex((post) => post.id === id);
+  if (loadedIndex >= 0) {
+    showViewer(state, loadedIndex);
+    return true;
+  }
+  const adapter = state.adapter;
+  if (!adapter.getPost) {
+    showSnackbar('加载失败');
+    return false;
+  }
+  const token = ++viewerPostRequest;
+  showSnackbar('正在加载图片');
+  try {
+    const post = await adapter.getPost(id);
+    if (token !== viewerPostRequest) return false;
+    if (!post || !post.available) {
+      showSnackbar('未找到该图片，可能已被删除。');
+      return false;
+    }
+    showExternalViewerPost(state, post);
+    return true;
+  } catch (error) {
+    if (token !== viewerPostRequest) return false;
+    showSnackbar(getPostLoadError(error).message);
+    return false;
+  }
+}
+
+export function showExternalViewerPost(state: AppState, post: Post): void {
+  viewerPostRequest += 1;
+  state.viewerIndex = -1;
+  state.viewerPost = post;
+  presentViewerPost(state, post, false);
+}
+
+function presentViewerPost(state: AppState, post: Post, notifyHistory: boolean): void {
   const viewer = byId('dmh-viewer');
   const img = byId<HTMLImageElement>('dmh-viewer-img');
   const video = byId<HTMLVideoElement>('dmh-viewer-video');
@@ -67,7 +119,7 @@ export function showViewer(state: AppState, index: number): void {
     const fullImage = getViewerImage(state, imageUrl);
     const isCurrentImage = () =>
       viewer.classList.contains('dmh-open') &&
-      state.posts[state.viewerIndex]?.id === post.id &&
+      getActiveViewerPost(state)?.id === post.id &&
       getViewerImageUrl(state, post) === imageUrl;
     const showIfCurrentImage = () => {
       if (!isCurrentImage()) return;
@@ -118,16 +170,16 @@ export function showViewer(state: AppState, index: number): void {
   viewer.setAttribute('aria-hidden', 'false');
   document.documentElement.classList.add('dmh-no-scroll');
   refreshViewerPreload(state);
-  state.onViewerShown?.(post.id);
+  if (notifyHistory) state.onViewerShown?.(post.id);
 }
 
 export function refreshViewerPreload(state: AppState): void {
   const index = state.viewerIndex;
-  const post = state.posts[index];
+  const post = getActiveViewerPost(state);
   if (!post) return;
   const currentUrl = post.playbackUrl ? '' : getViewerImageUrl(state, post);
   const followingUrls: string[] = [];
-  if (!post.playbackUrl && state.viewerPreloadCount > 0) {
+  if (!state.viewerPost && !post.playbackUrl && state.viewerPreloadCount > 0) {
     for (
       let nextIndex = index + 1;
       nextIndex < state.posts.length && followingUrls.length < state.viewerPreloadCount;
@@ -143,6 +195,8 @@ export function refreshViewerPreload(state: AppState): void {
 }
 
 export function closeViewer(state: AppState): void {
+  viewerPostRequest += 1;
+  state.viewerPost = null;
   const viewer = byId('dmh-viewer');
   const img = byId<HTMLImageElement>('dmh-viewer-img');
   const video = byId<HTMLVideoElement>('dmh-viewer-video');
@@ -167,6 +221,7 @@ export function closeViewer(state: AppState): void {
 }
 
 export async function showAdjacentViewerPost(state: AppState, direction: 1 | -1): Promise<void> {
+  if (state.viewerPost) return;
   const nextIndex = state.viewerIndex + direction;
   if (nextIndex >= 0 && nextIndex < state.posts.length) {
     showViewer(state, nextIndex);
@@ -181,7 +236,7 @@ export async function showAdjacentViewerPost(state: AppState, direction: 1 | -1)
 }
 
 export async function favoriteCurrentPost(state: AppState): Promise<void> {
-  const post = state.posts[state.viewerIndex];
+  const post = getActiveViewerPost(state);
   await favoritePost(state, post);
 }
 
@@ -212,26 +267,26 @@ export async function favoritePost(state: AppState, post: Post | undefined): Pro
     showSnackbar(message);
     updateFavoriteButton(state, post, message);
     window.setTimeout(() => {
-      if (state.posts[state.viewerIndex]?.id === post.id) updateFavoriteButton(state, post);
+      if (getActiveViewerPost(state)?.id === post.id) updateFavoriteButton(state, post);
     }, 1600);
   } finally {
     state.favoriteLoading = false;
-    if (state.posts[state.viewerIndex]?.id === post.id) updateFavoriteButton(state, post);
+    if (getActiveViewerPost(state)?.id === post.id) updateFavoriteButton(state, post);
   }
 }
 
 export function openCurrentPost(state: AppState): void {
-  const post = state.posts[state.viewerIndex];
+  const post = getActiveViewerPost(state);
   if (post) openInTab(state.adapter.getPostUrl(post.id, state.tags));
 }
 
 export function openCurrentSource(state: AppState): void {
-  const post = state.posts[state.viewerIndex];
+  const post = getActiveViewerPost(state);
   if (post?.source && isHttpUrl(post.source)) openInTab(post.source);
 }
 
 export function downloadCurrentPost(state: AppState): void {
-  downloadPost(state.posts[state.viewerIndex], state.downloadFilenameTemplates);
+  downloadPost(getActiveViewerPost(state), state.downloadFilenameTemplates);
 }
 
 export function downloadPost(
@@ -354,7 +409,7 @@ export function onViewerKeydown(state: AppState, event: KeyboardEvent): void {
   }
   if (event.key === 'ArrowLeft') void showAdjacentViewerPost(state, -1);
   if (event.key === 'ArrowRight') void showAdjacentViewerPost(state, 1);
-  if (event.key.toLowerCase() === 'e' && !state.posts[state.viewerIndex]?.isVideo)
+  if (event.key.toLowerCase() === 'e' && !getActiveViewerPost(state)?.isVideo)
     toggleZoomMode(state);
 }
 
@@ -374,7 +429,7 @@ function updateZoomMode(state: AppState): void {
   if (button) {
     button.classList.toggle('dmh-active', state.zoomMode);
     updateButtonTooltip('dmh-zoom-toggle', state.zoomMode ? '退出原图模式' : '查看大图');
-    button.hidden = state.posts[state.viewerIndex]?.isVideo || false;
+    button.hidden = getActiveViewerPost(state)?.isVideo || false;
   }
   updateZoomTransform(state);
 }
@@ -427,7 +482,7 @@ async function refreshFavoriteState(state: AppState, post: Post): Promise<void> 
   try {
     const favorited = await state.adapter.isFavorited(post.id);
     state.favoriteStateCache.set(post.id, favorited);
-    if (state.posts[state.viewerIndex]?.id !== post.id) return;
+    if (getActiveViewerPost(state)?.id !== post.id) return;
     applyFavoriteState(state, post, favorited);
   } catch (error) {
     console.warn('[Danbooru Masonry] favorite state check failed:', error);
@@ -851,7 +906,7 @@ export function setViewerTagsOpen(state: AppState, open: boolean, restoreFocus =
 }
 
 export function refreshViewerTags(state: AppState): void {
-  const post = state.posts[state.viewerIndex];
+  const post = getActiveViewerPost(state);
   const root = byId('dmh-viewer-tags');
   const list = byId('dmh-viewer-tags-list');
   if (!root || !list) return;
@@ -874,7 +929,7 @@ export function refreshViewerTags(state: AppState): void {
 }
 
 export function renderViewerBlacklistChoices(state: AppState): string {
-  const post = state.posts[state.viewerIndex];
+  const post = getActiveViewerPost(state);
   if (!post) return '';
   const entries = [
     ...post.tagGroups.artist.map((tag) => ({ tag, className: 'dmh-pill-artist' })),

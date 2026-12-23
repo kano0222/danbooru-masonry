@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppState } from '../core/state';
 import type { Post } from '../adapters/types';
-import { downloads } from '../core/downloads';
+import { downloads, type DownloadProgress } from '../core/downloads';
+import { openPostInViewer } from '../core/viewer';
 import { bindDownloadPanel, renderDownloadPanel } from './downloads';
+
+vi.mock('../core/viewer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../core/viewer')>()),
+  openPostInViewer: vi.fn(async () => true),
+}));
 
 // 下载管理弹窗的失败列表是纯内存状态；这里用最小 DOM 替身验证渲染、重试与增量更新。
 class FakeElement {
@@ -12,6 +18,8 @@ class FakeElement {
   textContent = '';
   dataset: Record<string, string> = {};
   tabIndex = -1;
+  value: string | number = '';
+  max: string | number = 1;
   attributes = new Map<string, string>();
   handlers = new Map<string, Set<(event: any) => void>>();
   children: FakeElement[] = [];
@@ -48,6 +56,13 @@ interface Harness {
   failureSection: FakeElement;
   failureList: FakeElement;
   failureMore: FakeElement;
+  historyList: FakeElement;
+  activity: FakeElement;
+  activityLabel: FakeElement;
+  activityDetail: FakeElement;
+  transferProgress: FakeElement;
+  batchProgress: FakeElement;
+  batchStatus: FakeElement;
   tabs: FakeElement[];
   panes: FakeElement[];
   state: AppState;
@@ -62,6 +77,14 @@ function setup(): Harness {
   const failureSection = make('dmh-download-failures');
   const failureList = make('dmh-download-failure-list');
   const failureMore = make('dmh-download-failures-more');
+  const historyList = make('dmh-download-history');
+  const activity = make('dmh-download-activity');
+  activity.hidden = true;
+  const activityLabel = make('dmh-download-activity-label');
+  const activityDetail = make('dmh-download-activity-detail');
+  const transferProgress = make('dmh-download-progress');
+  const batchProgress = make('dmh-batch-progress');
+  const batchStatus = make('dmh-batch-status');
   const tabs = ['manager', 'history', 'ugoira'].map(name => {
     const tab = make(`dmh-download-tab-${name}`);
     tab.dataset.downloadTab = name;
@@ -104,6 +127,13 @@ function setup(): Harness {
     failureSection,
     failureList,
     failureMore,
+    historyList,
+    activity,
+    activityLabel,
+    activityDetail,
+    transferProgress,
+    batchProgress,
+    batchStatus,
     tabs,
     panes,
     state,
@@ -125,9 +155,13 @@ let unsubscribers: Array<() => void> = [];
 
 beforeEach(() => {
   downloads.failures.clear();
+  downloads.records = [];
   downloads.batch.running = false;
   downloads.batch.stopping = false;
   downloads.batch.failed = 0;
+  downloads.batch.ignored = 0;
+  vi.mocked(openPostInViewer).mockClear();
+  vi.mocked(openPostInViewer).mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -340,4 +374,165 @@ it('keeps the failure list on reopen and does not rebuild it when nothing change
   harness.opener.fire('click');
   expect(harness.failureList.innerHTML).toContain('>#3</a>');
   expect(harness.failureList.innerHTML).toContain('>#4</a>');
+});
+
+it('offers dismiss for failures and removes them without touching the queue when idle', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  addFailure('5');
+  addFailure('6');
+  await flush();
+  harness.opener.fire('click');
+  expect(harness.failureList.innerHTML).toContain('data-dmh-dismiss-failed="5"');
+  expect(harness.failureList.innerHTML).toContain('>忽略</button>');
+  const dismiss = vi.spyOn(downloads, 'dismissFailure');
+  const target = {
+    closest: (selector: string) => (selector === '[data-dmh-dismiss-failed]' ? {
+      getAttribute: (name: string) => (name === 'data-dmh-dismiss-failed' ? '5' : null),
+      hasAttribute: () => false,
+    } : null),
+  };
+
+  harness.failureList.fire('click', { target });
+  await flush();
+
+  expect(dismiss).toHaveBeenCalledWith('5');
+  expect(downloads.failures.has('5')).toBe(false);
+  expect(harness.failureList.innerHTML).not.toContain('data-dmh-dismiss-failed="5"');
+  expect(harness.failureList.innerHTML).toContain('data-dmh-dismiss-failed="6"');
+});
+
+it('disables both retry and dismiss for a failure that is currently downloading', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  addFailure('8');
+  vi.spyOn(downloads, 'isDownloading').mockReturnValue(true);
+  await flush();
+  harness.opener.fire('click');
+
+  expect(harness.failureList.innerHTML).toContain('data-dmh-retry-failed="8" disabled');
+  expect(harness.failureList.innerHTML).toContain('data-dmh-dismiss-failed="8"');
+  expect(harness.failureList.innerHTML).toMatch(/data-dmh-dismiss-failed="8"[^>]*disabled/);
+});
+
+it('opens a download history post in the viewer and keeps modifier clicks native', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  downloads.records = [{
+    id: '42',
+    filename: '42.jpg',
+    url: 'https://cdn.donmai.us/42.jpg',
+    downloadedAt: 1000,
+    source: 'https://example.com/42',
+  }];
+  await flush();
+  harness.opener.fire('click');
+  expect(harness.historyList.innerHTML).toContain('data-dmh-open-post="42"');
+
+  const link = {
+    dataset: { dmhOpenPost: '42' },
+    closest: (selector: string) => (selector === 'a[data-dmh-open-post]' ? link : null),
+  };
+  const plain = {
+    target: link,
+    button: 0,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    defaultPrevented: false,
+    preventDefault: vi.fn(),
+  };
+  harness.historyList.fire('click', plain);
+  expect(plain.preventDefault).toHaveBeenCalledOnce();
+  expect(harness.dialog.open).toBe(false);
+  expect(openPostInViewer).toHaveBeenCalledWith(harness.state, '42');
+
+  vi.mocked(openPostInViewer).mockClear();
+  harness.opener.fire('click');
+  const ctrl = { ...plain, ctrlKey: true, preventDefault: vi.fn() };
+  harness.historyList.fire('click', ctrl);
+  expect(ctrl.preventDefault).not.toHaveBeenCalled();
+  expect(openPostInViewer).not.toHaveBeenCalled();
+  expect(harness.dialog.open).toBe(true);
+
+  const middle = { ...plain, button: 1, preventDefault: vi.fn() };
+  harness.historyList.fire('click', middle);
+  expect(middle.preventDefault).not.toHaveBeenCalled();
+  expect(openPostInViewer).not.toHaveBeenCalled();
+});
+
+it('shows current transfer progress with determinate and indeterminate states', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  const progress = vi.spyOn(downloads, 'activeProgress');
+  const downloading: DownloadProgress = {
+    postId: '42',
+    filename: '42.mp4',
+    phase: 'downloading',
+    loaded: 5 * 1024 * 1024,
+    total: 10 * 1024 * 1024,
+    lengthComputable: true,
+    conversionProgress: null,
+  };
+  progress.mockReturnValue([downloading]);
+  await flush();
+  harness.opener.fire('click');
+
+  expect(harness.activity.hidden).toBe(false);
+  expect(harness.activityLabel.textContent).toContain('正在下载 · #42 · 42.mp4');
+  expect(harness.activityDetail.textContent).toBe('5.0 MB / 10.0 MB · 50%');
+  expect(harness.transferProgress.value).toBe(50);
+
+  progress.mockReturnValue([{
+    ...downloading,
+    phase: 'saving',
+    loaded: 0,
+    total: 0,
+  }]);
+  harness.opener.fire('click');
+  expect(harness.activityLabel.textContent).toContain('正在保存文件 · #42');
+  expect(harness.activityDetail.textContent).toBe('正在保存文件...');
+  expect(harness.transferProgress.hasAttribute('value')).toBe(false);
+
+  progress.mockReturnValue([{
+    ...downloading,
+    phase: 'converting',
+    conversionProgress: 42,
+  }]);
+  harness.opener.fire('click');
+  expect(harness.activityLabel.textContent).toContain('动图转换中 · #42');
+  expect(harness.activityDetail.textContent).toBe('42%');
+  expect(harness.transferProgress.value).toBe(42);
+
+  progress.mockReturnValue([{
+    ...downloading,
+    loaded: 0,
+    total: 0,
+    lengthComputable: false,
+  }]);
+  harness.opener.fire('click');
+  expect(harness.activityDetail.textContent).toBe('未提供下载进度，请查看浏览器下载栏。');
+  expect(harness.transferProgress.hasAttribute('value')).toBe(false);
+
+  progress.mockReturnValue([]);
+  harness.opener.fire('click');
+  expect(harness.activity.hidden).toBe(true);
+});
+
+it('shows ignored failures in the batch summary', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  Object.assign(downloads.batch, {
+    running: false,
+    total: 2,
+    completed: 1,
+    skipped: 0,
+    failed: 0,
+    ignored: 1,
+    stopping: false,
+  });
+  await flush();
+  harness.opener.fire('click');
+  expect(harness.batchStatus.textContent).toBe('队列已结束 · 2/2 · 跳过 0 · 失败 0 · 忽略 1');
 });

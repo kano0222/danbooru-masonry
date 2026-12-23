@@ -65,6 +65,7 @@ export interface BooruAdapter {
   origin: string;
   isMatch(location: Location): boolean;
   getPosts(params: GetPostsParams): Promise<GetPostsResult>;
+  getPost?(postId: string): Promise<Post | null>;
   getPostCount(tags: string): Promise<number>;
   getAutocomplete(query: string): Promise<AutocompleteItem[]>;
   readTagDetails?(source: Document, pageUrl: string): TagDetails | null | undefined;

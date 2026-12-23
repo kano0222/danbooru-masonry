@@ -1,9 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AppState } from '../core/state';
 import type { Post } from '../adapters/types';
-import { downloads } from '../core/downloads';
+import { downloads, type DownloadProgress } from '../core/downloads';
 import { icons } from './icons';
-import { updateDownloadButton } from './downloadButtons';
+import {
+  downloadProgressLabel,
+  downloadProgressPercent,
+  formatDownloadBytes,
+  updateDownloadButton,
+} from './downloadButtons';
 import { bindDownloadPanel } from './downloads';
 
 afterEach(() => {
@@ -99,4 +104,57 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   expect(viewer.element.dataset.downloadPostId).toBe('9002');
   expect(viewer.classes.get('dmh-downloaded')).toBe(false);
   expect(querySelectorAll.mock.calls.every(([selector]) => selector === '[data-download-post-id="9001"]')).toBe(true);
+});
+
+it('formats download progress for labels and byte counts', () => {
+  const base: DownloadProgress = {
+    postId: '1',
+    filename: '1.bin',
+    phase: 'downloading',
+    loaded: 50,
+    total: 100,
+    lengthComputable: true,
+    conversionProgress: null,
+  };
+  expect(formatDownloadBytes(0)).toBe('0 B');
+  expect(formatDownloadBytes(512)).toBe('512 B');
+  expect(formatDownloadBytes(1024)).toBe('1.0 KB');
+  expect(formatDownloadBytes(5 * 1024 * 1024)).toBe('5.0 MB');
+  expect(downloadProgressPercent(base)).toBe(50);
+  expect(downloadProgressLabel(base)).toBe('正在下载 50%');
+  expect(downloadProgressPercent({ ...base, total: 0 })).toBeNull();
+  expect(downloadProgressLabel({ ...base, total: 0, loaded: 0 })).toBe('下载中...');
+  expect(downloadProgressLabel({ ...base, total: 0, loaded: 2048 })).toBe('已接收 2.0 KB');
+  expect(downloadProgressPercent({ ...base, phase: 'converting', conversionProgress: 42 })).toBe(42);
+  expect(downloadProgressLabel({ ...base, phase: 'converting', conversionProgress: 42 }))
+    .toBe('动图转换中 42%');
+  expect(downloadProgressPercent({ ...base, phase: 'saving' })).toBeNull();
+  expect(downloadProgressLabel({ ...base, phase: 'saving' })).toBe('正在保存文件...');
+});
+
+it('updates the download button label with byte progress', async () => {
+  const gm = vi.fn();
+  vi.stubGlobal('GM_download', gm);
+  vi.stubGlobal('window', { addEventListener: vi.fn() });
+  vi.stubGlobal('document', { getElementById: () => null, querySelectorAll: () => [] });
+  vi.stubGlobal('CSS', { escape: (value: string) => value });
+  vi.stubGlobal('indexedDB', undefined);
+  vi.stubGlobal('BroadcastChannel', undefined);
+  await downloads.ready();
+  const card = button();
+  const post = { id: '9100', fileUrl: 'https://example.com/9100.bin' } as Post;
+
+  const task = downloads.download(post, '9100.bin');
+  updateDownloadButton(card.element, post.id);
+  expect(card.attributes.get('aria-label')).toBe('下载中...');
+  await vi.waitFor(() => expect(gm).toHaveBeenCalled());
+  gm.mock.calls[0][0].onprogress({ loaded: 512, total: 1024, lengthComputable: true });
+  updateDownloadButton(card.element, post.id);
+  expect(card.element.dataset.downloadLabel).toBe('正在下载 50%');
+  expect(card.attributes.get('aria-label')).toBe('正在下载 50%');
+
+  gm.mock.calls[0][0].onload();
+  await expect(task).resolves.toBe('downloaded');
+  updateDownloadButton(card.element, post.id);
+  expect(card.attributes.get('aria-label')).toBe('已下载，点击重新下载');
 });

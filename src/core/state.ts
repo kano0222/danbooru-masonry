@@ -125,6 +125,8 @@ export interface AppState {
   tagClickBehavior: TagClickBehavior;
   themeMode: ThemeMode;
   viewerIndex: number;
+  /** 从下载记录等外部入口打开、且不在当前瀑布流列表中的临时帖子。 */
+  viewerPost: Post | null;
   onViewerShown: ((postId: string) => void) | null;
   requestViewerClose: (() => void) | null;
   viewerChromeHidden: boolean;
@@ -211,6 +213,7 @@ export function createState(adapter: BooruAdapter): AppState {
     tagClickBehavior: parseTagClickBehavior(getStoredSetting(TAG_CLICK_BEHAVIOR_STORAGE_KEY)),
     themeMode: parseThemeMode(getStoredSetting(THEME_MODE_STORAGE_KEY)),
     viewerIndex: -1,
+    viewerPost: null,
     onViewerShown: null,
     requestViewerClose: null,
     viewerChromeHidden: false,

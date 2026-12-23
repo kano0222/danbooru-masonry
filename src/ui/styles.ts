@@ -232,6 +232,11 @@ export function installStyles(): void {
     .dmh-download-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
     .dmh-download-progress { display: flex; flex-direction: column; gap: 6px; }
     .dmh-download-manager progress { width: 100%; accent-color: var(--dmh-accent); }
+    .dmh-download-manager progress[hidden] { display: none; }
+    .dmh-download-activity { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--dmh-border-subtle); border-radius: 8px; background: var(--dmh-surface-muted); }
+    .dmh-download-activity[hidden] { display: none; }
+    .dmh-download-activity-label { overflow-wrap: anywhere; }
+    .dmh-download-failure-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
     .dmh-download-status { color: var(--dmh-text-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
     #dmh-app .dmh-download-manager .dmh-template-reset:disabled, #dmh-app .dmh-download-manager .dmh-template-reset:disabled:hover { border-color: var(--dmh-border); background: var(--dmh-surface-muted); color: var(--dmh-text-strong); opacity: .55; cursor: not-allowed; }
     #dmh-app .dmh-download-manager .dmh-template-reset.dmh-download-danger, #dmh-app .dmh-download-manager .dmh-template-reset.dmh-download-danger:hover { color: var(--dmh-danger); }
@@ -249,11 +254,12 @@ export function installStyles(): void {
     #dmh-download-failure-list div { display: grid; gap: 3px; overflow-wrap: anywhere; line-height: 1.4; }
     #dmh-download-failure-list small { color: var(--dmh-danger); font-size: 12px; }
     #dmh-download-failure-list .dmh-download-retry { min-width: 56px; }
+    #dmh-download-failure-list .dmh-download-dismiss { min-width: 48px; }
     .dmh-ugoira-settings { display: flex; flex-direction: column; gap: 0; }
     @media (max-width: 480px) {
       #dmh-download-failure-list li { grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 8px; }
       #dmh-download-failure-list div { grid-column: 1; }
-      #dmh-download-failure-list .dmh-download-retry { grid-column: 2; grid-row: 1 / 3; }
+      #dmh-download-failure-list .dmh-download-failure-actions { grid-column: 2; grid-row: 1 / 3; flex-direction: column; align-items: stretch; }
     }
     @media (max-width: 580px) {
       #dmh-download-history li { grid-template-columns: max-content minmax(0, 1fr); }
