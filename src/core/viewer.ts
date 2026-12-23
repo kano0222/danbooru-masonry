@@ -14,6 +14,7 @@ import { escapeAttr, escapeHtml } from '../utils/escape';
 import { byId, openInTab } from '../utils/dom';
 import { isHttpUrl } from '../utils/url';
 import { getPostThumbnailUrl } from './postImage';
+import { beginDownload, bindDownloadButton } from './downloadState';
 import {
   clearViewerImages,
   forgetViewerImage,
@@ -95,6 +96,7 @@ export function showViewer(state: AppState, index: number): void {
     }
   }
 
+  bindDownloadButton(byId('dmh-download'), post.id);
   refreshViewerTags(state);
   const cachedFavoriteState = state.favoriteStateCache.get(post.id);
   if (cachedFavoriteState !== undefined) {
@@ -226,40 +228,37 @@ export function openCurrentSource(state: AppState): void {
   if (post?.source && isHttpUrl(post.source)) openInTab(post.source);
 }
 
-export function downloadCurrentPost(state: AppState, trigger?: HTMLElement): void {
-  const post = state.posts[state.viewerIndex];
-  downloadPost(post, trigger, state.downloadFilenameTemplates);
+export function downloadCurrentPost(state: AppState): void {
+  downloadPost(state.posts[state.viewerIndex], state.downloadFilenameTemplates);
 }
 
 export function downloadPost(
   post: Post | undefined,
-  trigger?: HTMLElement,
   filenameTemplates: DownloadFilenameTemplates = DEFAULT_DOWNLOAD_FILENAME_TEMPLATES,
 ): void {
   const url = post?.fileUrl || post?.viewerUrl || '';
   if (!post || !isHttpUrl(url)) return;
-  if (trigger?.classList.contains('dmh-download-loading')) return;
   const name = buildDownloadFilename(post, filenameTemplates);
-  setDownloadLoading(trigger, true);
+  const finish = beginDownload(post.id);
+  if (!finish) return;
   try {
     GM_download({
       url,
       name,
-      onload: () => setDownloadLoading(trigger, false),
+      onload: finish,
       onerror: (error) => {
-        setDownloadLoading(trigger, false);
-        if (isDownloadCanceled(error)) return;
+        if (!finish() || isDownloadCanceled(error)) return;
         console.warn('[Danbooru Masonry] download failed:', error);
         showSnackbar('下载失败');
       },
       ontimeout: () => {
-        setDownloadLoading(trigger, false);
+        if (!finish()) return;
         console.warn('[Danbooru Masonry] download timed out');
         showSnackbar('下载超时，请稍后重试。');
       },
     });
   } catch (error) {
-    setDownloadLoading(trigger, false);
+    if (!finish()) return;
     console.warn('[Danbooru Masonry] download failed:', error);
     showSnackbar('下载失败');
   }
@@ -700,16 +699,6 @@ function isDownloadCanceled(error: unknown): boolean {
       ? String((error as { error?: unknown }).error || '')
       : String(error || '');
   return /cancel|abort|not_succeeded/i.test(value);
-}
-
-function setDownloadLoading(trigger: HTMLElement | undefined, loading: boolean): void {
-  if (!trigger) return;
-  trigger.classList.toggle('dmh-download-loading', loading);
-  if (loading) {
-    trigger.setAttribute('aria-busy', 'true');
-  } else {
-    trigger.removeAttribute('aria-busy');
-  }
 }
 
 function extensionFromUrl(value: string): string {

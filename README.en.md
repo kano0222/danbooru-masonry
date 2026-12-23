@@ -14,6 +14,7 @@ Browse Danbooru with multiple image layouts, Chinese tag translations, search hi
 - In masonry and virtual masonry, images taller than 2:1 show a top-aligned preview capped at twice the card width. Click to view the full image in the viewer.
 - Load posts as you scroll or jump to a page, with adjustable thumbnail sizes.
 - Open sources and download files from thumbnails, with optional post IDs and dimensions.
+- Thumbnails and the viewer share download status on the same page. Clicking again while a post is downloading won’t start a second download.
 - Switch to dark mode and filter posts using your signed-in Danbooru account’s blacklist.
 
 ### Tag Search and Translation

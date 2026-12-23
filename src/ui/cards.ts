@@ -3,6 +3,7 @@ import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
 import { scheduleLayoutMasonry } from '../core/masonry';
 import { downloadPost } from '../core/viewer';
+import { bindDownloadButton } from '../core/downloadState';
 import { getPostThumbnailUrl } from '../core/postImage';
 import { escapeAttr, escapeHtml } from '../utils/escape';
 import { openInTab } from '../utils/dom';
@@ -71,6 +72,7 @@ function appendCards(
         <button class="dmh-card-action dmh-card-download-button" type="button" data-card-action="download" ${attributeMarkup("aria-label", "下载原图")}>${icons.download}</button>
       </div>
     `;
+    bindDownloadButton(card.querySelector('.dmh-card-download-button'), post.id);
     card.addEventListener('click', () => onOpen(postIndex));
     card.querySelector<HTMLElement>('.dmh-card-actions')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -79,7 +81,7 @@ function appendCards(
       );
       if (!button) return;
       if (button.dataset.cardAction === 'download') {
-        downloadPost(post, button, state.downloadFilenameTemplates);
+        downloadPost(post, state.downloadFilenameTemplates);
         return;
       }
       if (button.dataset.cardAction === 'source' && post.source) openInTab(post.source);

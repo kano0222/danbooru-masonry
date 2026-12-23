@@ -652,9 +652,7 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
   byId('dmh-favorite')?.addEventListener('click', () => void favoriteCurrentPost(state));
   byId('dmh-zoom-toggle')?.addEventListener('click', (event) => toggleZoomMode(state, event));
   byId('dmh-open-post')?.addEventListener('click', () => openCurrentPost(state));
-  byId('dmh-download')?.addEventListener('click', (event) =>
-    downloadCurrentPost(state, event.currentTarget as HTMLElement),
-  );
+  byId('dmh-download')?.addEventListener('click', () => downloadCurrentPost(state));
   byId('dmh-open-source')?.addEventListener('click', () => openCurrentSource(state));
   let lastScrollY = window.scrollY;
   window.addEventListener('scroll', () => {
