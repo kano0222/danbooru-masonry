@@ -256,6 +256,7 @@ export const english: Record<string, string> = {
   '队列已结束': 'Queue finished',
   '跳过': 'Skipped',
   '失败': 'Failed',
+  '已取消': 'Canceled',
   '尚无下载任务': 'No download tasks yet',
   '暂无下载记录': 'No download history yet',
   '清空下载记录？已保存的文件会保留。': 'Clear download history? Saved files are kept.',

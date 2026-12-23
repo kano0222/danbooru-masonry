@@ -142,6 +142,7 @@ beforeEach(() => {
   downloads.batch.stopping = false;
   downloads.batch.failed = 0;
   downloads.batch.ignored = 0;
+  downloads.batch.canceled = 0;
   vi.mocked(openPostInViewer).mockClear();
   vi.mocked(openPostInViewer).mockResolvedValue(true);
 });
@@ -459,4 +460,22 @@ it('shows ignored failures in the batch summary', async () => {
   await flush();
   harness.opener.fire('click');
   expect(harness.batchStatus.textContent).toBe('队列已结束 · 2/2 · 跳过 0 · 失败 0 · 忽略 1');
+});
+
+it('shows canceled downloads separately from failures in the batch summary', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  Object.assign(downloads.batch, {
+    running: false,
+    total: 2,
+    completed: 0,
+    skipped: 0,
+    failed: 0,
+    ignored: 0,
+    canceled: 1,
+    stopping: false,
+  });
+  await flush();
+  harness.opener.fire('click');
+  expect(harness.batchStatus.textContent).toBe('队列已结束 · 1/2 · 跳过 0 · 失败 0 · 已取消 1');
 });

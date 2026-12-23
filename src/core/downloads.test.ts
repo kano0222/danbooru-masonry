@@ -10,7 +10,7 @@ import {
   type FsaFileHandle,
   type FsaWritableStream,
 } from './downloads';
-import { DEFAULT_UGOIRA_CONVERT_SETTINGS } from './ugoira';
+import { DEFAULT_UGOIRA_CONVERT_SETTINGS, type UgoiraConvertSettings } from './ugoira';
 import type { UgoiraConvertTask } from './ugoiraConvert';
 
 afterEach(() => {
@@ -164,6 +164,7 @@ interface GmDownloadDetailsLike {
   url: string;
   name?: string;
   saveAs?: boolean;
+  onprogress?: (event?: unknown) => void;
   onload?: () => void;
   onerror?: (error?: unknown) => void;
   ontimeout?: () => void;
@@ -183,6 +184,7 @@ interface GmXhrDetailsLike {
   url: string;
   responseType?: string;
   timeout?: number;
+  onprogress?: (event?: unknown) => void;
   onload?: (response: { status: number; response?: unknown }) => void;
   onerror?: () => void;
   ontimeout?: () => void;
@@ -358,6 +360,55 @@ describe('DownloadManager.download', () => {
     expect(manager.failures.has('3')).toBe(false);
   });
 
+  it('resets the download timeout whenever GM_download reports progress', async () => {
+    vi.useFakeTimers();
+    const abort = vi.fn();
+    const calls: GmDownloadDetailsLike[] = [];
+    const { manager } = createManager({
+      gmDownload: (details) => {
+        calls.push(details);
+        return { abort };
+      },
+    });
+    const promise = manager.download(makePost(), '1.png');
+    const failure = expect(promise).rejects.toThrow('下载超时');
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60000);
+    calls[0].onprogress?.(undefined);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(manager.isDownloading('1')).toBe(true);
+    calls[0].onprogress?.(undefined);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(manager.isDownloading('1')).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    await failure;
+    expect(abort).toHaveBeenCalledOnce();
+    expect(manager.failures.has('1')).toBe(true);
+  });
+
+  it('resets the download timeout whenever GM_xmlhttpRequest reports progress', async () => {
+    vi.useFakeTimers();
+    const calls: GmXhrDetailsLike[] = [];
+    const store = new MemoryStore();
+    store.handle = new FakeDirectoryHandle('pics');
+    const manager = new DownloadManager({
+      store,
+      gmXmlHttpRequest: (details) => {
+        calls.push(details);
+        return {};
+      },
+      broadcastChannel: null,
+    });
+    const promise = manager.download(makePost(), '1.png');
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(110000);
+    calls[0].onprogress?.({ loaded: 1, total: 2, lengthComputable: true });
+    await vi.advanceTimersByTimeAsync(110000);
+    expect(manager.isDownloading('1')).toBe(true);
+    calls[0].onload?.({ status: 200, response: new Blob(['ok']) });
+    await expect(promise).resolves.toBe('downloaded');
+  });
+
   it('records not_succeeded as a real network failure instead of a cancellation', async () => {
     const { manager, gm } = createManager();
     const promise = manager.download(makePost({ id: '4' }), '4.png');
@@ -458,8 +509,15 @@ describe('DownloadManager.downloadBatch', () => {
     expect(manager.batch).toMatchObject({ completed: 1, skipped: 1, failed: 0 });
   });
 
-  it('stops pending items but lets the current download finish', async () => {
-    const { manager, gm } = createManager();
+  it('aborts the current download when stopping the queue without recording a failure', async () => {
+    const abort = vi.fn();
+    const calls: GmDownloadDetailsLike[] = [];
+    const { manager } = createManager({
+      gmDownload: (details) => {
+        calls.push(details);
+        return { abort };
+      },
+    });
     const promise = manager.downloadBatch([
       { post: makePost({ id: '1' }), filename: '1.png' },
       { post: makePost({ id: '2' }), filename: '2.png' },
@@ -467,22 +525,50 @@ describe('DownloadManager.downloadBatch', () => {
     ]);
 
     await tick();
-    expect(gm.calls).toHaveLength(1);
+    expect(calls).toHaveLength(1);
     manager.stopBatch();
     expect(manager.batch.stopping).toBe(true);
-
-    gm.calls[0].onload?.();
+    expect(abort).toHaveBeenCalledOnce();
     await promise;
 
-    expect(gm.calls).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(manager.failures.size).toBe(0);
     expect(manager.batch).toMatchObject({
       running: false,
       total: 3,
-      completed: 1,
+      completed: 0,
       skipped: 0,
       failed: 0,
+      ignored: 0,
+      canceled: 1,
       stopping: false,
     });
+  });
+
+  it('aborts a directory download when stopping the queue', async () => {
+    const abort = vi.fn();
+    const calls: GmXhrDetailsLike[] = [];
+    const store = new MemoryStore();
+    store.handle = new FakeDirectoryHandle('pics');
+    const manager = new DownloadManager({
+      store,
+      gmXmlHttpRequest: (details) => {
+        calls.push(details);
+        return { abort };
+      },
+      broadcastChannel: null,
+    });
+    const promise = manager.downloadBatch([
+      { post: makePost({ id: '1' }), filename: '1.png' },
+      { post: makePost({ id: '2' }), filename: '2.png' },
+    ]);
+    await tick();
+    expect(calls).toHaveLength(1);
+    manager.stopBatch();
+    expect(abort).toHaveBeenCalledOnce();
+    await promise;
+    expect(manager.batch).toMatchObject({ failed: 0, canceled: 1, running: false });
+    expect(manager.failures.size).toBe(0);
   });
 });
 
@@ -547,7 +633,8 @@ describe('DownloadManager directory mode', () => {
     await expect(manager.download(makePost(), 'a.png')).resolves.toBe('downloaded');
 
     expect(xhr.calls[0].responseType).toBe('blob');
-    expect(xhr.calls[0].timeout).toBe(120000);
+    expect(xhr.calls[0].timeout).toBeUndefined();
+    expect(xhr.calls[0].onprogress).toBeTypeOf('function');
     expect(manager.records[0].filename).toBe('a (1).png');
     const writable = directory.writables.get('a (1).png');
     expect(writable?.closed).toBe(true);
@@ -631,6 +718,35 @@ describe('DownloadManager directory mode', () => {
     await picker.useBrowserDirectory();
     expect(picker.directoryName).toBe('');
     expect(store.handle).toBeNull();
+  });
+
+  it('falls back to globalThis.showDirectoryPicker when unsafeWindow lacks the API', async () => {
+    const directory = new FakeDirectoryHandle('downloads');
+    const picker = vi.fn(async () => directory);
+    vi.stubGlobal('unsafeWindow', {});
+    vi.stubGlobal('showDirectoryPicker', picker);
+    const manager = new DownloadManager({ store: new MemoryStore(), broadcastChannel: null });
+
+    await manager.chooseDirectory();
+
+    expect(picker).toHaveBeenCalledOnce();
+    expect(manager.directoryName).toBe('downloads');
+  });
+
+  it('prefers unsafeWindow.showDirectoryPicker when it is available', async () => {
+    const unsafeDirectory = new FakeDirectoryHandle('unsafe');
+    const globalDirectory = new FakeDirectoryHandle('global');
+    const unsafePicker = vi.fn(async () => unsafeDirectory);
+    const globalPicker = vi.fn(async () => globalDirectory);
+    vi.stubGlobal('unsafeWindow', { showDirectoryPicker: unsafePicker });
+    vi.stubGlobal('showDirectoryPicker', globalPicker);
+    const manager = new DownloadManager({ store: new MemoryStore(), broadcastChannel: null });
+
+    await manager.chooseDirectory();
+
+    expect(unsafePicker).toHaveBeenCalledOnce();
+    expect(globalPicker).not.toHaveBeenCalled();
+    expect(manager.directoryName).toBe('unsafe');
   });
 });
 
@@ -1043,5 +1159,49 @@ describe('DownloadManager ugoira conversion', () => {
     expect(directory.writables.get('20.gif')?.closed).toBe(true);
     expect(directory.writables.get('20.gif')?.chunks).toHaveLength(1);
     expect(manager.records[0]?.filename).toBe('20.gif');
+  });
+
+  it('keeps the conversion settings captured when the task started', async () => {
+    const holder: { manager?: DownloadManager } = {};
+    let seenSettings: UgoiraConvertSettings | undefined;
+    const convertUgoira = vi.fn(async (task: UgoiraConvertTask) => {
+      if (holder.manager) holder.manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'mp4' };
+      seenSettings = task.settings;
+      return new Blob(['gif'], { type: 'image/gif' });
+    });
+    const created = createManager({ convertUgoira });
+    holder.manager = created.manager;
+    const manager = created.manager;
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' };
+    const promise = manager.download(ugoira(), '20.zip');
+    for (let index = 0; index < 5; index += 1) await tick();
+
+    expect(seenSettings?.format).toBe('gif');
+    expect(created.gm.calls[0].name).toBe('20.gif');
+    created.gm.calls[0].onload?.();
+    await expect(promise).resolves.toBe('downloaded');
+    expect(manager.records[0]?.filename).toBe('20.gif');
+  });
+
+  it('recomputes the output extension from the format used on retry', async () => {
+    const convertUgoira = vi.fn(async () => new Blob(['gif'], { type: 'image/gif' }));
+    const { manager, gm } = createManager({ convertUgoira });
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' };
+    const first = manager.download(ugoira(), '20.zip');
+    for (let index = 0; index < 5; index += 1) await tick();
+    expect(gm.calls[0].name).toBe('20.gif');
+    gm.calls[0].onerror?.({ error: 'boom' });
+    await expect(first).rejects.toThrow('下载失败');
+    expect(manager.failures.get('20')?.filename).toBe('20.gif');
+
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'zip' };
+    const retry = manager.retryFailed('20');
+    await tick();
+    expect(convertUgoira).toHaveBeenCalledOnce();
+    expect(gm.calls[1].name).toBe('20.zip');
+    gm.calls[1].onload?.();
+    await expect(retry).resolves.toBe('downloaded');
+    expect(manager.records[0]?.filename).toBe('20.zip');
+    expect(manager.failures.has('20')).toBe(false);
   });
 });

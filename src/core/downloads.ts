@@ -36,6 +36,7 @@ export interface BatchProgress {
   skipped: number;
   failed: number;
   ignored: number;
+  canceled: number;
   stopping: boolean;
 }
 
@@ -88,10 +89,10 @@ interface GmXmlHttpResponse {
 interface GmXmlHttpRequestDetails {
   method: 'GET';
   url: string;
-  timeout: number;
   anonymous?: boolean;
   headers?: Record<string, string>;
   responseType?: string;
+  onprogress?: (event: unknown) => void;
   onload?: (response: GmXmlHttpResponse) => void;
   onerror?: (error?: unknown) => void;
   ontimeout?: () => void;
@@ -104,6 +105,7 @@ interface GmDownloadDetails {
   url: string;
   name?: string;
   saveAs?: boolean;
+  onprogress?: (event: unknown) => void;
   onload?: () => void;
   onerror?: (error?: unknown) => void;
   ontimeout?: () => void;
@@ -159,14 +161,63 @@ function withTimeout<T>(
   });
 }
 
-function runGmRequest<T>(start: (resolve: (value: T) => void, reject: (error: Error) => void) => unknown): Promise<T> {
-  let handle: unknown;
-  const task = new Promise<T>((resolve, reject) => {
-    handle = start(resolve, reject);
+// 下载请求按“无进度时长”判定超时：每次进度回调都会重置计时器，持续有进展就不会被中断。
+function runGmRequest<T>(
+  start: (resolve: (value: T) => void, reject: (error: Error) => void, touch: () => void) => unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let handle: unknown;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const abortRequest = () => {
+      try {
+        (handle as { abort?: () => void } | undefined)?.abort?.();
+      } catch {
+        // 部分管理器不支持中止已结束的请求。
+      }
+    };
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      callback();
+    };
+    const onAbort = () => {
+      finish(() => reject(abortError(signal)));
+      abortRequest();
+    };
+    const touch = () => {
+      if (settled) return;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        finish(() => reject(new DownloadTimeoutError(TIMEOUT_MESSAGE)));
+        abortRequest();
+      }, DOWNLOAD_TIMEOUT_MS);
+    };
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    touch();
+    try {
+      handle = start(
+        (value) => finish(() => resolve(value)),
+        (error) => finish(() => reject(error)),
+        touch,
+      );
+    } catch (error) {
+      finish(() => reject(error instanceof Error ? error : new Error(String(error))));
+    }
   });
-  return withTimeout(task, DOWNLOAD_TIMEOUT_MS, TIMEOUT_MESSAGE, () => {
-    (handle as { abort?: () => void } | undefined)?.abort?.();
-  });
+}
+
+function abortError(signal?: AbortSignal): Error {
+  const reason: unknown = signal?.reason;
+  return isCanceledError(reason) ? (reason as Error) : createCanceledError();
 }
 
 type DownloadChange = { postId: string; history?: boolean } | { history: true } | undefined;
@@ -322,6 +373,7 @@ export class DownloadManager {
     skipped: 0,
     failed: 0,
     ignored: 0,
+    canceled: 0,
     stopping: false,
   };
   /** 已选择目录的显示名；为空表示使用 GM_download 浏览器下载。 */
@@ -336,10 +388,12 @@ export class DownloadManager {
   private readonly options: DownloadManagerOptions;
   private readonly listeners = new Set<(change: DownloadChange) => void>();
   private readonly inFlight = new Map<string, Promise<'downloaded' | 'skipped'>>();
+  private readonly abortControllers = new Map<string, AbortController>();
   private readonly batchItemStates = new Map<
     string,
-    'pending' | 'completed' | 'skipped' | 'failed' | 'ignored'
+    'pending' | 'completed' | 'skipped' | 'failed' | 'ignored' | 'canceled'
   >();
+  private batchItemId: string | null = null;
   private readonly recordIds = new Set<string>();
   private readonly reservedNames = new Set<string>();
   private recordsRevision = 0;
@@ -513,12 +567,15 @@ export class DownloadManager {
       if (this.removeFailure(id, 'completed')) this.notify({ postId: id });
       return Promise.resolve('skipped');
     }
-    const task = this.runDownload(post, id, filename, options.force === true).finally(() => {
+    const controller = new AbortController();
+    const task = this.runDownload(post, id, filename, options.force === true, controller.signal).finally(() => {
       this.inFlight.delete(id);
+      if (this.abortControllers.get(id) === controller) this.abortControllers.delete(id);
       // 成功时按钮已在保存后更新，这里只需同步面板中的持久化状态。
       this.notify(this.has(id) ? undefined : { postId: id });
     });
     this.inFlight.set(id, task);
+    this.abortControllers.set(id, controller);
     this.notify({ postId: id });
     return task;
   }
@@ -553,12 +610,14 @@ export class DownloadManager {
     this.batch.skipped = 0;
     this.batch.failed = 0;
     this.batch.ignored = 0;
+    this.batch.canceled = 0;
     this.batch.stopping = false;
     this.notify();
     try {
       for (const item of items) {
         if (this.batch.stopping) break;
         const id = normalizeId(item.post?.id);
+        this.batchItemId = id || null;
         try {
           const result = await this.download(item.post, item.filename);
           if (result === 'downloaded') {
@@ -569,23 +628,34 @@ export class DownloadManager {
             this.batch.skipped += 1;
           }
         } catch (error) {
-          if (id) this.batchItemStates.set(id, 'failed');
-          this.batch.failed += 1;
-          console.warn('[Danbooru Masonry] batch download failed:', error);
+          if (isCanceledError(error)) {
+            if (id) this.batchItemStates.set(id, 'canceled');
+            this.batch.canceled += 1;
+          } else {
+            if (id) this.batchItemStates.set(id, 'failed');
+            this.batch.failed += 1;
+            console.warn('[Danbooru Masonry] batch download failed:', error);
+          }
+        } finally {
+          this.batchItemId = null;
         }
         this.notify();
       }
     } finally {
       this.batch.running = false;
       this.batch.stopping = false;
+      this.batchItemId = null;
       this.notify();
     }
   }
 
-  /** 停止批量：未开始的任务不再启动，当前下载继续完成。 */
+  /** 停止批量：中止当前下载，未开始的任务不再启动。 */
   stopBatch(): void {
     if (!this.batch.running) return;
     this.batch.stopping = true;
+    if (this.batchItemId) {
+      this.abortControllers.get(this.batchItemId)?.abort(createCanceledError());
+    }
     this.notify();
   }
 
@@ -697,11 +767,15 @@ export class DownloadManager {
     id: string,
     filename: DownloadBatchItem['filename'],
     force = false,
+    signal?: AbortSignal,
   ): Promise<'downloaded' | 'skipped'> {
+    // 一次下载任务开始时固定转换设置；下载期间修改设置不影响本次任务。
+    const ugoiraSettings = { ...this.ugoiraSettings };
     // 刷新后首次单图下载前先恢复历史与目录，避免重复下载或落错目录。
     let requestedName = typeof filename === 'string' ? filename : '';
     try {
       await this.ready();
+      signal?.throwIfAborted();
       if (this.has(id) && !force) {
         // 已在历史中：清除旧的失败标记，按跳过处理。
         if (this.removeFailure(id, 'completed')) this.notify({ postId: id });
@@ -713,23 +787,25 @@ export class DownloadManager {
         url,
       );
       if (!url) throw new Error('该帖子没有可下载的文件地址。');
-      const convertFormat = post.isUgoira && this.ugoiraSettings.format !== 'zip'
-        ? this.ugoiraSettings.format
+      const convertFormat = post.isUgoira && ugoiraSettings.format !== 'zip'
+        ? ugoiraSettings.format
         : null;
-      if (convertFormat) requestedName = withUgoiraOutputExtension(requestedName, convertFormat);
+      // 动图（包括选择原始 ZIP）的扩展名都以本次任务固定的格式为准，重试时会重新确定。
+      if (post.isUgoira) requestedName = withUgoiraOutputExtension(requestedName, ugoiraSettings.format);
       let savedName: string;
       if (convertFormat) {
-        const blob = await this.convertUgoira(post, url);
+        const blob = await this.convertUgoira(post, url, ugoiraSettings, signal);
+        signal?.throwIfAborted();
         if (this.directoryHandle) {
-          savedName = await this.saveBlobWithDirectory(blob, requestedName);
+          savedName = await this.saveBlobWithDirectory(blob, requestedName, signal);
         } else {
-          await this.saveBlobWithGmDownload(blob, requestedName);
+          await this.saveBlobWithGmDownload(blob, requestedName, signal);
           savedName = requestedName;
         }
       } else if (this.directoryHandle) {
-        savedName = await this.saveWithDirectory(url, requestedName);
+        savedName = await this.saveWithDirectory(url, requestedName, signal);
       } else {
-        await this.saveWithGmDownload(url, requestedName);
+        await this.saveWithGmDownload(url, requestedName, signal);
         savedName = requestedName;
       }
       // 保存成功：清除此前同 id 的失败记录。
@@ -771,15 +847,22 @@ export class DownloadManager {
     }
   }
 
-  private async convertUgoira(post: Post, url: string): Promise<Blob> {
-    const zipBlob = await this.fetchBlob(url);
+  private async convertUgoira(
+    post: Post,
+    url: string,
+    settings: UgoiraConvertSettings,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const zipBlob = await this.fetchBlob(url, signal);
+    signal?.throwIfAborted();
     const convert = this.options.convertUgoira ?? convertUgoiraZip;
     try {
       return await convert({
         postId: post.id,
         zipBlob,
-        settings: this.ugoiraSettings,
+        settings,
         origin: typeof location !== 'undefined' ? location.origin : '',
+        signal,
       });
     } catch (error) {
       if (isCanceledError(error)) throw error;
@@ -787,16 +870,22 @@ export class DownloadManager {
     }
   }
 
-  private async saveWithDirectory(url: string, filename: string): Promise<string> {
+  private async saveWithDirectory(url: string, filename: string, signal?: AbortSignal): Promise<string> {
     const directory = await this.requireDirectoryHandle();
     await this.ensurePermission(directory);
-    const blob = await this.fetchBlob(url);
+    signal?.throwIfAborted();
+    const blob = await this.fetchBlob(url, signal);
     return this.saveBlobToDirectory(directory, blob, filename);
   }
 
-  private async saveBlobWithDirectory(blob: Blob, filename: string): Promise<string> {
+  private async saveBlobWithDirectory(
+    blob: Blob,
+    filename: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const directory = await this.requireDirectoryHandle();
     await this.ensurePermission(directory);
+    signal?.throwIfAborted();
     return this.saveBlobToDirectory(directory, blob, filename);
   }
 
@@ -824,8 +913,8 @@ export class DownloadManager {
     }
   }
 
-  private async fetchBlob(url: string): Promise<Blob> {
-    const response = await runGmRequest<GmXmlHttpResponse>((resolve, reject) => {
+  private async fetchBlob(url: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await runGmRequest<GmXmlHttpResponse>((resolve, reject, touch) => {
       const request = this.getGmXmlHttpRequest();
       if (!request) {
         reject(new Error('当前脚本管理器不支持获取文件内容（缺少 GM_xmlhttpRequest）。'));
@@ -835,10 +924,10 @@ export class DownloadManager {
         return request({
           method: 'GET',
           url,
-          timeout: DOWNLOAD_TIMEOUT_MS,
           anonymous: false,
           headers: {},
           responseType: 'blob',
+          onprogress: () => touch(),
           onload: resolve,
           onerror: () => reject(new Error('下载失败：网络错误。')),
           ontimeout: () => reject(new Error(TIMEOUT_MESSAGE)),
@@ -847,7 +936,7 @@ export class DownloadManager {
       } catch (error) {
         reject(new Error(`下载失败：${errorMessage(error)}`));
       }
-    });
+    }, signal);
     const status = response?.status ?? 0;
     if (status < 200 || status >= 300) throw new Error(`下载失败：服务器返回 HTTP ${status}。`);
     const body = response.response;
@@ -858,8 +947,8 @@ export class DownloadManager {
     return blob;
   }
 
-  private saveWithGmDownload(url: string, filename: string): Promise<void> {
-    return runGmRequest<void>((resolve, reject) => {
+  private saveWithGmDownload(url: string, filename: string, signal?: AbortSignal): Promise<void> {
+    return runGmRequest<void>((resolve, reject, touch) => {
       const download = this.getGmDownload();
       if (!download) {
         reject(new Error('当前脚本管理器不支持 GM_download。'));
@@ -870,6 +959,7 @@ export class DownloadManager {
           url,
           name: filename,
           saveAs: false,
+          onprogress: () => touch(),
           onload: () => resolve(),
           onerror: (error) =>
             reject(
@@ -887,13 +977,13 @@ export class DownloadManager {
             : new Error(`下载失败：${errorMessage(error)}`),
         );
       }
-    });
+    }, signal);
   }
 
-  private async saveBlobWithGmDownload(blob: Blob, filename: string): Promise<void> {
+  private async saveBlobWithGmDownload(blob: Blob, filename: string, signal?: AbortSignal): Promise<void> {
     const objectUrl = URL.createObjectURL(blob);
     try {
-      await runGmRequest<void>((resolve, reject) => {
+      await runGmRequest<void>((resolve, reject, touch) => {
         const download = this.getGmDownload();
         if (!download) {
           reject(new Error('当前脚本管理器不支持 GM_download。'));
@@ -904,6 +994,7 @@ export class DownloadManager {
             url: objectUrl,
             name: filename,
             saveAs: false,
+            onprogress: () => touch(),
             onload: () => resolve(),
             onerror: (error) =>
               reject(
@@ -921,7 +1012,7 @@ export class DownloadManager {
               : new Error(`下载失败：${errorMessage(error)}`),
           );
         }
-      });
+      }, signal);
     } finally {
       try {
         URL.revokeObjectURL(objectUrl);
@@ -1021,14 +1112,28 @@ export class DownloadManager {
 
   private getShowDirectoryPicker(): ShowDirectoryPicker | undefined {
     if (this.options.showDirectoryPicker) return this.options.showDirectoryPicker;
-    const owner =
-      typeof unsafeWindow !== 'undefined' && unsafeWindow
-        ? (unsafeWindow as { showDirectoryPicker?: unknown })
-        : (globalThis as { showDirectoryPicker?: unknown });
-    const candidate = owner.showDirectoryPicker;
-    if (typeof candidate !== 'function') return undefined;
-    // 必须绑定到句柄所属对象，否则部分浏览器会抛 Illegal invocation。
-    return (candidate as ShowDirectoryPicker).bind(owner);
+    const owners: Array<{ showDirectoryPicker?: unknown }> = [];
+    try {
+      if (typeof unsafeWindow !== 'undefined' && unsafeWindow) {
+        owners.push(unsafeWindow as { showDirectoryPicker?: unknown });
+      }
+    } catch {
+      // 某些脚本管理器访问 unsafeWindow 时会抛错，继续尝试 globalThis。
+    }
+    owners.push(globalThis as { showDirectoryPicker?: unknown });
+    for (const owner of owners) {
+      let candidate: unknown;
+      try {
+        candidate = owner.showDirectoryPicker;
+      } catch {
+        continue;
+      }
+      if (typeof candidate === 'function') {
+        // 必须绑定到句柄所属对象，否则部分浏览器会抛 Illegal invocation。
+        return (candidate as ShowDirectoryPicker).bind(owner);
+      }
+    }
+    return undefined;
   }
 
   private startChannel(): void {

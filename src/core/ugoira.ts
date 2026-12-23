@@ -3,7 +3,6 @@ import { fetchJson } from '../utils/fetch';
 /** 动图（ugoira）转换格式。zip 表示不转换，直接下载原始 ZIP。 */
 export const UGOIRA_CONVERT_FORMATS = ['zip', 'gif', 'mp4'] as const;
 export type UgoiraConvertFormat = (typeof UGOIRA_CONVERT_FORMATS)[number];
-export type UgoiraOutputFormat = Exclude<UgoiraConvertFormat, 'zip'>;
 
 /** 转换设置，默认值与 Pixiv Downloader 一致。 */
 export interface UgoiraConvertSettings {
@@ -45,8 +44,8 @@ export function parseUgoiraConvertSettings(value: unknown): UgoiraConvertSetting
   };
 }
 
-/** 将下载文件名（通常以 .zip 结尾）的扩展名改为转换后的格式。 */
-export function withUgoiraOutputExtension(filename: string, format: UgoiraOutputFormat): string {
+/** 将下载文件名的扩展名改为实际输出格式（zip 表示原始 ZIP）。 */
+export function withUgoiraOutputExtension(filename: string, format: UgoiraConvertFormat): string {
   const trimmed = filename.trim();
   const dot = trimmed.lastIndexOf('.');
   const base = dot > 0 ? trimmed.slice(0, dot) : trimmed;

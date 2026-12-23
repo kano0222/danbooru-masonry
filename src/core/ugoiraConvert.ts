@@ -15,7 +15,13 @@ function isBlobArray(frames: FrameSource): frames is Blob[] {
 
 function getVideoScope(): VideoScope {
   try {
-    if (typeof unsafeWindow !== 'undefined' && unsafeWindow) return unsafeWindow;
+    if (
+      typeof unsafeWindow !== 'undefined' &&
+      unsafeWindow &&
+      (typeof unsafeWindow.VideoEncoder === 'function' || typeof unsafeWindow.VideoFrame === 'function')
+    ) {
+      return unsafeWindow;
+    }
   } catch {
     // 某些脚本管理器访问 unsafeWindow 时会抛错，退回页面全局。
   }
@@ -147,7 +153,97 @@ export async function mp4(
   signal?.throwIfAborted();
 
   muxer.finalize();
-  return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+  return new Blob([repairMp4FrameDurations(muxer.target.buffer, durations)], { type: 'video/mp4' });
+}
+
+interface Mp4Box {
+  start: number;
+  contentStart: number;
+  end: number;
+}
+
+function findMp4Box(data: Uint8Array, start: number, end: number, type: string): Mp4Box | null {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let offset = start;
+  while (offset + 8 <= end) {
+    let size = view.getUint32(offset);
+    let headerSize = 8;
+    if (size === 1) {
+      if (offset + 16 > end) return null;
+      size = Number(view.getBigUint64(offset + 8));
+      headerSize = 16;
+    } else if (size === 0) {
+      size = end - offset;
+    }
+    if (size < headerSize || offset + size > end) return null;
+    let matches = true;
+    for (let index = 0; index < 4; index += 1) {
+      if (data[offset + 4 + index] !== type.charCodeAt(index)) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) return { start: offset, contentStart: offset + headerSize, end: offset + size };
+    offset += size;
+  }
+  return null;
+}
+
+/**
+ * mp4-muxer 5.2.2 在 fastStart: 'in-memory' 时用相邻样本的时间戳差生成 stts，
+ * 最后一帧的 sampleDelta 会被写成一个与倒数第二帧相同的值，传入的 duration 没有生效。
+ * 例如 80/160/500ms 会播放成 80/160/160ms。这里按实际帧延迟重写 stts。
+ */
+export function repairMp4FrameDurations(buffer: ArrayBuffer, durationsUs: number[]): ArrayBuffer {
+  if (durationsUs.length === 0) return buffer;
+  const data = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  const path: Mp4Box[] = [];
+  let start = 0;
+  let end = data.byteLength;
+  for (const type of ['moov', 'trak', 'mdia', 'minf', 'stbl', 'stts']) {
+    const box = findMp4Box(data, start, end, type);
+    if (!box) return buffer;
+    path.push(box);
+    start = box.contentStart;
+    end = box.end;
+  }
+  const mdia = path[2];
+  const mdhd = findMp4Box(data, mdia.contentStart, mdia.end, 'mdhd');
+  if (!mdhd) return buffer;
+  const timescale = view.getUint32(mdhd.contentStart + (data[mdhd.contentStart] === 1 ? 20 : 12));
+  if (!timescale) return buffer;
+
+  const entries: Array<[number, number]> = [];
+  for (const duration of durationsUs) {
+    const delta = Math.round((duration * timescale) / 1e6);
+    const last = entries[entries.length - 1];
+    if (last && last[1] === delta) last[0] += 1;
+    else entries.push([1, delta]);
+  }
+  const boxSize = 16 + entries.length * 8;
+  const boxBytes = new Uint8Array(boxSize);
+  const boxView = new DataView(boxBytes.buffer);
+  boxView.setUint32(0, boxSize);
+  boxBytes.set([0x73, 0x74, 0x74, 0x73], 4);
+  boxView.setUint32(8, 0);
+  boxView.setUint32(12, entries.length);
+  entries.forEach(([count, delta], index) => {
+    boxView.setUint32(16 + index * 8, count);
+    boxView.setUint32(20 + index * 8, delta);
+  });
+
+  const old = path[path.length - 1];
+  const sizeDelta = boxSize - (old.end - old.start);
+  const out = new Uint8Array(data.length + sizeDelta);
+  out.set(data.subarray(0, old.start), 0);
+  out.set(boxBytes, old.start);
+  out.set(data.subarray(old.end), old.end + sizeDelta);
+  const outView = new DataView(out.buffer);
+  for (let index = 0; index < path.length - 1; index += 1) {
+    outView.setUint32(path[index].start, view.getUint32(path[index].start) + sizeDelta);
+  }
+  return out.buffer;
 }
 
 export interface UgoiraConvertTask {

@@ -138,6 +138,9 @@ describe('ugoira frame metadata', () => {
     expect(withUgoiraOutputExtension('danbooru[artist]_123', 'gif')).toBe(
       'danbooru[artist]_123.gif',
     );
+    expect(withUgoiraOutputExtension('danbooru[artist]_123.gif', 'zip')).toBe(
+      'danbooru[artist]_123.zip',
+    );
   });
 });
 

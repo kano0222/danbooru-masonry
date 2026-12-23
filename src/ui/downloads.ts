@@ -257,11 +257,12 @@ export function bindDownloadPanel(state: AppState): void {
     }
     const batch = downloads.batch;
     const status = get('dmh-batch-status');
-    const processed = batch.completed + batch.skipped + batch.failed + batch.ignored;
+    const processed = batch.completed + batch.skipped + batch.failed + batch.ignored + batch.canceled;
     if (status) {
       const ignored = batch.ignored ? ` · ${t('忽略')} ${batch.ignored}` : '';
+      const canceled = batch.canceled ? ` · ${t('已取消')} ${batch.canceled}` : '';
       status.textContent = batch.total
-        ? `${t(batch.running ? (batch.stopping ? '正在停止' : '正在下载') : '队列已结束')} · ${processed}/${batch.total} · ${t('跳过')} ${batch.skipped} · ${t('失败')} ${batch.failed}${ignored}`
+        ? `${t(batch.running ? (batch.stopping ? '正在停止' : '正在下载') : '队列已结束')} · ${processed}/${batch.total} · ${t('跳过')} ${batch.skipped} · ${t('失败')} ${batch.failed}${ignored}${canceled}`
         : t('尚无下载任务');
     }
     const progress = get<HTMLProgressElement>('dmh-batch-progress');
