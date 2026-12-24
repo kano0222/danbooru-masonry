@@ -162,20 +162,21 @@ interface Mp4Box {
   end: number;
 }
 
-function findMp4Box(data: Uint8Array, start: number, end: number, type: string): Mp4Box | null {
+function findMp4Boxes(data: Uint8Array, start: number, end: number, type: string): Mp4Box[] {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const boxes: Mp4Box[] = [];
   let offset = start;
   while (offset + 8 <= end) {
     let size = view.getUint32(offset);
     let headerSize = 8;
     if (size === 1) {
-      if (offset + 16 > end) return null;
+      if (offset + 16 > end) return boxes;
       size = Number(view.getBigUint64(offset + 8));
       headerSize = 16;
     } else if (size === 0) {
       size = end - offset;
     }
-    if (size < headerSize || offset + size > end) return null;
+    if (size < headerSize || offset + size > end) return boxes;
     let matches = true;
     for (let index = 0; index < 4; index += 1) {
       if (data[offset + 4 + index] !== type.charCodeAt(index)) {
@@ -183,16 +184,43 @@ function findMp4Box(data: Uint8Array, start: number, end: number, type: string):
         break;
       }
     }
-    if (matches) return { start: offset, contentStart: offset + headerSize, end: offset + size };
+    if (matches) boxes.push({ start: offset, contentStart: offset + headerSize, end: offset + size });
     offset += size;
   }
-  return null;
+  return boxes;
+}
+
+function findMp4Box(data: Uint8Array, start: number, end: number, type: string): Mp4Box | null {
+  return findMp4Boxes(data, start, end, type)[0] ?? null;
+}
+
+function readSttsEntries(view: DataView, box: Mp4Box): Array<[number, number]> | null {
+  if (box.contentStart + 8 > box.end) return null;
+  const count = view.getUint32(box.contentStart + 4);
+  if (count > (box.end - box.contentStart - 8) / 8) return null;
+  const entries: Array<[number, number]> = [];
+  for (let index = 0; index < count; index += 1) {
+    entries.push([
+      view.getUint32(box.contentStart + 8 + index * 8),
+      view.getUint32(box.contentStart + 12 + index * 8),
+    ]);
+  }
+  return entries;
+}
+
+function expandSttsEntries(entries: Array<[number, number]>): number[] {
+  const durations: number[] = [];
+  for (const [count, delta] of entries) {
+    for (let index = 0; index < count; index += 1) durations.push(delta);
+  }
+  return durations;
 }
 
 /**
  * mp4-muxer 5.2.2 在 fastStart: 'in-memory' 时用相邻样本的时间戳差生成 stts，
  * 最后一帧的 sampleDelta 会被写成一个与倒数第二帧相同的值，传入的 duration 没有生效。
- * 例如 80/160/500ms 会播放成 80/160/160ms。这里按实际帧延迟重写 stts。
+ * 例如 80/160/500ms 会播放成 80/160/160ms。这里按实际帧延迟重写 stts，
+ * 并在 stts 大小变化时同步修正 stco / co64 中指向 mdat 的绝对偏移。
  */
 export function repairMp4FrameDurations(buffer: ArrayBuffer, durationsUs: number[]): ArrayBuffer {
   if (durationsUs.length === 0) return buffer;
@@ -214,9 +242,29 @@ export function repairMp4FrameDurations(buffer: ArrayBuffer, durationsUs: number
   const timescale = view.getUint32(mdhd.contentStart + (data[mdhd.contentStart] === 1 ? 20 : 12));
   if (!timescale) return buffer;
 
-  const entries: Array<[number, number]> = [];
+  // 用累计边界取整，避免逐帧四舍五入的误差累积。
+  const targetDurations: number[] = [];
+  let boundary = 0;
+  let previousBoundary = 0;
   for (const duration of durationsUs) {
-    const delta = Math.round((duration * timescale) / 1e6);
+    boundary += duration;
+    const nextBoundary = Math.round((boundary * timescale) / 1e6);
+    targetDurations.push(nextBoundary - previousBoundary);
+    previousBoundary = nextBoundary;
+  }
+  const old = path[path.length - 1];
+  const current = readSttsEntries(view, old);
+  if (!current) return buffer;
+  const currentDurations = expandSttsEntries(current);
+  if (
+    currentDurations.length === targetDurations.length &&
+    currentDurations.every((value, index) => value === targetDurations[index])
+  ) {
+    return buffer;
+  }
+
+  const entries: Array<[number, number]> = [];
+  for (const delta of targetDurations) {
     const last = entries[entries.length - 1];
     if (last && last[1] === delta) last[0] += 1;
     else entries.push([1, delta]);
@@ -233,7 +281,6 @@ export function repairMp4FrameDurations(buffer: ArrayBuffer, durationsUs: number
     boxView.setUint32(20 + index * 8, delta);
   });
 
-  const old = path[path.length - 1];
   const sizeDelta = boxSize - (old.end - old.start);
   const out = new Uint8Array(data.length + sizeDelta);
   out.set(data.subarray(0, old.start), 0);
@@ -241,7 +288,34 @@ export function repairMp4FrameDurations(buffer: ArrayBuffer, durationsUs: number
   out.set(data.subarray(old.end), old.end + sizeDelta);
   const outView = new DataView(out.buffer);
   for (let index = 0; index < path.length - 1; index += 1) {
-    outView.setUint32(path[index].start, view.getUint32(path[index].start) + sizeDelta);
+    const ancestor = path[index];
+    if (view.getUint32(ancestor.start) === 1) {
+      outView.setBigUint64(ancestor.start + 8, view.getBigUint64(ancestor.start + 8) + BigInt(sizeDelta));
+    } else {
+      outView.setUint32(ancestor.start, view.getUint32(ancestor.start) + sizeDelta);
+    }
+  }
+  if (sizeDelta !== 0) {
+    const stblEnd = path[4].end + sizeDelta;
+    let updated = false;
+    for (const type of ['stco', 'co64'] as const) {
+      for (const box of findMp4Boxes(out, path[4].contentStart, stblEnd, type)) {
+        if (box.contentStart + 8 > box.end) continue;
+        const count = outView.getUint32(box.contentStart + 4);
+        if (count > (box.end - box.contentStart - 8) / (type === 'co64' ? 8 : 4)) continue;
+        for (let index = 0; index < count; index += 1) {
+          const at = box.contentStart + 8 + index * (type === 'co64' ? 8 : 4);
+          if (type === 'co64') {
+            outView.setBigUint64(at, outView.getBigUint64(at) + BigInt(sizeDelta));
+          } else {
+            outView.setUint32(at, outView.getUint32(at) + sizeDelta);
+          }
+        }
+        updated = true;
+      }
+    }
+    // 结构不符合预期时宁可保留原文件，不能交付一个偏移失效的文件。
+    if (!updated) return buffer;
   }
   return out.buffer;
 }
