@@ -3,7 +3,8 @@ import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
 import { invalidateLayout, isVirtualized, scheduleLayoutMasonry } from '../core/masonry';
 import { downloadPost } from '../core/viewer';
-import { bindDownloadButton } from '../core/downloadState';
+import { updateDownloadButton } from './downloadButtons';
+import { isDownloadSelectionMode, selectedDownloadIds, toggleDownloadSelection } from './downloads';
 import { getPostThumbnailUrl } from '../core/postImage';
 import { escapeAttr, escapeHtml } from '../utils/escape';
 import { openInTab } from '../utils/dom';
@@ -87,9 +88,21 @@ function appendCards(
         <button class="dmh-card-action dmh-card-source-button" type="button" data-card-action="source" ${attributeMarkup("aria-label", "打开来源")}>${icons.external}</button>
         <button class="dmh-card-action dmh-card-download-button" type="button" data-card-action="download" ${attributeMarkup("aria-label", "下载原图")}>${icons.download}</button>
       </div>
+      <input type="checkbox" class="dmh-download-select" ${attributeMarkup('aria-label', '选择这张图片')}>
     `;
-    bindDownloadButton(card.querySelector('.dmh-card-download-button'), post.id);
-    card.addEventListener('click', () => onOpen(postIndex));
+    const downloadButton = card.querySelector<HTMLElement>('.dmh-card-download-button');
+    if (downloadButton) updateDownloadButton(downloadButton, post.id);
+    const checkbox = card.querySelector<HTMLInputElement>('.dmh-download-select');
+    if (checkbox) {
+      checkbox.checked = selectedDownloadIds.has(post.id);
+      checkbox.addEventListener('click', (event) => event.stopPropagation());
+      checkbox.addEventListener('change', () => toggleDownloadSelection(post.id));
+      card.classList.toggle('dmh-download-selected', checkbox.checked);
+    }
+    card.addEventListener('click', () => {
+      if (isDownloadSelectionMode()) toggleDownloadSelection(post.id);
+      else onOpen(postIndex);
+    });
     card.querySelector<HTMLElement>('.dmh-card-actions')?.addEventListener('click', (event) => {
       event.stopPropagation();
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>(

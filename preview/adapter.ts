@@ -41,6 +41,10 @@ export class PreviewAdapter implements BooruAdapter {
     return { posts, hasSourcePosts: posts.length > 0 };
   }
 
+  async getPost(postId: string): Promise<Post | null> {
+    return this.posts.find((post) => post.id === postId && post.available) ?? null;
+  }
+
   async getPostCount(tags: string): Promise<number> {
     return this.matchingPosts(tags).length;
   }

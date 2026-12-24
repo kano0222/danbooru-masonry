@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Post } from '../adapters/types';
 import { normalizePost } from '../core/normalizePost';
-import { fetchPostCount, fetchPostsJson, getPostLoadError } from './posts';
+import { fetchPostCount, fetchPostJson, fetchPostsJson, getPostLoadError } from './posts';
 
 const origin = 'https://danbooru.donmai.us';
 
@@ -93,6 +93,35 @@ describe('posts API', () => {
     await expect(
       fetchPostsJson(origin, { tags: '', page: 2 }, normalize),
     ).resolves.toEqual({ posts: [], hasSourcePosts: false });
+  });
+
+  it('fetches a single post by id and rejects unavailable results', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 123, tag_string: 'cat', available: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 124, available: false }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchPostJson(origin, '123', normalize)).resolves.toMatchObject({
+      id: '123',
+      available: true,
+    });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://danbooru.donmai.us/posts/123.json',
+      expect.anything(),
+    );
+    await expect(fetchPostJson(origin, '124', normalize)).resolves.toBeNull();
+    await expect(fetchPostJson(origin, '  ', normalize)).resolves.toBeNull();
   });
 });
 

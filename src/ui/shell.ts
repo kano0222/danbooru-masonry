@@ -5,6 +5,7 @@ import { DOWNLOAD_FILENAME_TEMPLATE_OPTIONS, type AppState } from '../core/state
 import { CARD_SIZE_OPTIONS, LAYOUT_OPTIONS } from '../core/masonry';
 import { getFavoriteSearchTag } from '../core/search';
 import { getThemeToggleIcon, getThemeToggleLabel } from './theme';
+import { renderDownloadPanel } from './downloads';
 import { renderViewerLayoutSettings } from './viewerLayout';
 
 import { getBlacklistRuleSources } from '../core/blacklist';
@@ -86,6 +87,7 @@ export function renderShell(state: AppState): void {
           </div>
           <div class="dmh-toolbar-actions">
             <div class="dmh-status" id="dmh-status" data-i18n="已加载 0 张">${t("已加载 0 张")}</div>
+            <button class="dmh-theme-button dmh-icon-button" id="dmh-download-manager-open" type="button" aria-haspopup="dialog" aria-controls="dmh-download-manager" ${attributeMarkup('data-dmh-tooltip', '下载管理')} ${attributeMarkup('aria-label', '下载管理')}>${icons.download}</button>
             <button class="dmh-theme-button dmh-icon-button" id="dmh-theme-toggle" type="button" ${attributeMarkup('data-dmh-tooltip', themeToggleLabel)} ${attributeMarkup('aria-label', themeToggleLabel)}>${getThemeToggleIcon(state.themeMode)}</button>
             <button class="dmh-language-button dmh-icon-button" id="dmh-language-toggle" type="button" ${attributeMarkup('aria-label', '切换语言')} ${attributeMarkup('data-dmh-tooltip', '切换语言')} aria-pressed="${getLanguage() === 'en'}">${icons.language}</button>
             <button class="dmh-settings-button dmh-icon-button" id="dmh-settings-toggle" type="button" ${attributeMarkup("data-dmh-tooltip", "设置")} ${attributeMarkup("aria-label", "设置")} aria-expanded="false" aria-controls="dmh-settings-panel">${icons.settings}</button>
@@ -96,6 +98,7 @@ export function renderShell(state: AppState): void {
           <div class="dmh-loading-progress-bar"></div>
         </div>
       </header>
+      ${renderDownloadPanel(state)}
       <main class="dmh-grid" id="dmh-grid"></main>
       <div class="dmh-message" id="dmh-message"></div>
       <div class="dmh-scrollbar" id="dmh-scrollbar" role="scrollbar" ${attributeMarkup("aria-label", "瀑布流滚动位置")} aria-controls="dmh-grid" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">

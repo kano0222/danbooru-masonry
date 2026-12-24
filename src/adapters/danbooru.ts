@@ -1,6 +1,6 @@
 import { fetchAutocompleteJson } from '../api/autocomplete';
 import { createFavorite, deleteFavorite, isPostFavorited } from '../api/favorites';
-import { fetchPostCount, fetchPostsJson } from '../api/posts';
+import { fetchPostCount, fetchPostJson, fetchPostsJson } from '../api/posts';
 import { fetchTagDetails, readTagDetails } from '../api/tagDetails';
 import { normalizePost as normalizeDanbooruPost } from '../core/normalizePost';
 import { mergePostsUrl } from '../utils/url';
@@ -26,6 +26,10 @@ export class DanbooruAdapter implements BooruAdapter {
 
   getPosts(params: GetPostsParams): Promise<GetPostsResult> {
     return fetchPostsJson(this.origin, params, (raw) => this.normalizePost(raw));
+  }
+
+  getPost(postId: string): Promise<Post | null> {
+    return fetchPostJson(this.origin, postId, (raw) => this.normalizePost(raw));
   }
 
   getPostCount(tags: string): Promise<number> {

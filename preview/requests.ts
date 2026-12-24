@@ -6,6 +6,7 @@ interface PreviewRequests {
   popular: [string, number][];
   readBlacklist: () => string;
   saveBlacklist: (text: string) => void;
+  mediaMetadata?: Record<string, unknown>;
 }
 
 /** Replace API requests in the demo without forwarding anything to a real account. */
@@ -22,6 +23,11 @@ export function createPreviewFetch(options: PreviewRequests): typeof fetch {
       }
       if (url.pathname === '/users/1.json' && method === 'GET') {
         return Response.json({ id: 1, blacklisted_tags: options.readBlacklist() });
+      }
+      const mediaMetadataPost = /^\/posts\/(\d+)\.json$/.exec(url.pathname)?.[1];
+      if (mediaMetadataPost && method === 'GET' && url.searchParams.get('only') === 'media_metadata') {
+        const metadata = options.mediaMetadata?.[mediaMetadataPost];
+        if (metadata) return Response.json(metadata);
       }
       if (url.pathname === '/users/1.json' && method === 'PATCH') {
         const body = input instanceof Request && init?.body === undefined

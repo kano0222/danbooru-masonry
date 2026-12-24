@@ -3,6 +3,7 @@ import { CARD_SIZE_OPTIONS, DEFAULT_CARD_WIDTH, LAYOUT_OPTIONS, type ListLayout 
 import { TagTranslationStore } from '../data/tagTranslation';
 import type { BlacklistConfig } from './blacklist';
 import { parseViewerLayout, type ViewerLayout } from './viewerLayout';
+import { parseUgoiraConvertSettings, type UgoiraConvertSettings } from './ugoira';
 
 const CARD_SIZE_STORAGE_KEY = 'danbooru-masonry.cardSize';
 const LIST_LAYOUT_STORAGE_KEY = 'danbooru-masonry.listLayout';
@@ -23,6 +24,7 @@ const SHOW_SCROLLBAR_STORAGE_KEY = 'danbooru-masonry.showScrollbar';
 const HIDE_POPULAR_SEARCHES_STORAGE_KEY = 'danbooru-masonry.hidePopularSearches';
 const AUTO_ENTER_MASONRY_STORAGE_KEY = 'danbooru-masonry.autoEnterMasonry';
 const DOWNLOAD_FILENAME_TEMPLATES_STORAGE_KEY = 'danbooru-masonry.downloadFilenameTemplates';
+const UGOIRA_CONVERT_SETTINGS_STORAGE_KEY = 'danbooru-masonry.ugoiraConvert';
 const HIDE_NSFW_STORAGE_KEY = 'danbooru-masonry.hideNsfw';
 const VIEWER_TAGS_OPEN_STORAGE_KEY = 'danbooru-masonry.viewerTagsOpen';
 const TAG_CLICK_BEHAVIOR_STORAGE_KEY = 'danbooru-masonry.tagClickBehavior';
@@ -123,6 +125,8 @@ export interface AppState {
   tagClickBehavior: TagClickBehavior;
   themeMode: ThemeMode;
   viewerIndex: number;
+  /** 从下载记录等外部入口打开、且不在当前瀑布流列表中的临时帖子。 */
+  viewerPost: Post | null;
   onViewerShown: ((postId: string) => void) | null;
   requestViewerClose: (() => void) | null;
   viewerChromeHidden: boolean;
@@ -153,6 +157,7 @@ export interface AppState {
   showScrollbar: boolean;
   hidePopularSearches: boolean;
   downloadFilenameTemplates: DownloadFilenameTemplates;
+  ugoiraConvert: UgoiraConvertSettings;
   translations: TagTranslationStore;
   historyKey: string;
   historySequence: number;
@@ -208,6 +213,7 @@ export function createState(adapter: BooruAdapter): AppState {
     tagClickBehavior: parseTagClickBehavior(getStoredSetting(TAG_CLICK_BEHAVIOR_STORAGE_KEY)),
     themeMode: parseThemeMode(getStoredSetting(THEME_MODE_STORAGE_KEY)),
     viewerIndex: -1,
+    viewerPost: null,
     onViewerShown: null,
     requestViewerClose: null,
     viewerChromeHidden: false,
@@ -238,6 +244,7 @@ export function createState(adapter: BooruAdapter): AppState {
     showScrollbar: getInitialBooleanSetting(SHOW_SCROLLBAR_STORAGE_KEY, true),
     hidePopularSearches: getInitialBooleanSetting(HIDE_POPULAR_SEARCHES_STORAGE_KEY, false),
     downloadFilenameTemplates: getInitialDownloadFilenameTemplates(),
+    ugoiraConvert: parseUgoiraConvertSettings(getStoredSetting(UGOIRA_CONVERT_SETTINGS_STORAGE_KEY)),
     translations: new TagTranslationStore(),
     historyKey: '',
     historySequence: 0,
@@ -302,6 +309,10 @@ export function saveHidePopularSearches(value: boolean): void {
 
 export function saveDownloadFilenameTemplates(value: DownloadFilenameTemplates): void {
   saveSetting(DOWNLOAD_FILENAME_TEMPLATES_STORAGE_KEY, value);
+}
+
+export function saveUgoiraConvertSettings(value: UgoiraConvertSettings): void {
+  saveSetting(UGOIRA_CONVERT_SETTINGS_STORAGE_KEY, value);
 }
 
 function getInitialDownloadFilenameTemplates(): DownloadFilenameTemplates {

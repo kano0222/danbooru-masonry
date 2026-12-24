@@ -35,6 +35,20 @@ export async function fetchPostsJson(
   };
 }
 
+export async function fetchPostJson(
+  origin: string,
+  postId: string,
+  normalize: (raw: unknown) => Post,
+): Promise<Post | null> {
+  const id = postId.trim();
+  if (!id) return null;
+  const url = new URL(`/posts/${encodeURIComponent(id)}.json`, origin);
+  const data = await fetchJson<unknown>(url.toString(), {}, `posts/${id}.json`);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const post = normalize(data);
+  return post.available ? post : null;
+}
+
 export function getPostLoadError(error: unknown): { message: string; upgrade: boolean } {
   let message: string;
   if (error instanceof ApiError) {

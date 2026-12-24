@@ -50,4 +50,9 @@ describe('preview browsing', () => {
     expect(post.hash).toBe('#post-9000025');
     expect(await adapter.getAutocomplete('hite')).toContainEqual({ value: 'hiten', count: '30', category: 'artist' });
   });
+
+  it('looks up a preview post directly by id', async () => {
+    expect((await adapter.getPost('9000001'))?.id).toBe('9000001');
+    expect(await adapter.getPost('missing')).toBeNull();
+  });
 });

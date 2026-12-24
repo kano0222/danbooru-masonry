@@ -1,0 +1,102 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import type { AppState } from '../core/state';
+import type { Post } from '../adapters/types';
+import { downloads } from '../core/downloads';
+import { icons } from './icons';
+import { updateDownloadButton } from './downloadButtons';
+import { bindDownloadPanel } from './downloads';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function button(id = '') {
+  const attributes = new Map<string, string>();
+  const classes = new Map<string, boolean>();
+  const element = {
+    id, dataset: {}, innerHTML: '',
+    setAttribute: attributes.set.bind(attributes),
+    classList: { toggle: classes.set.bind(classes) },
+  } as unknown as HTMLElement;
+  return { element, attributes, classes };
+}
+
+it('updates remounted cards and the current viewer with the panel closed, including failure and retry', async () => {
+  const dialog = { open: false, addEventListener: vi.fn(), querySelectorAll: vi.fn(() => []) };
+  let card = button();
+  const viewer = button('dmh-download');
+  const querySelectorAll = vi.fn((selector: string) => [card.element, viewer.element].filter(el =>
+    selector === '[data-download-post-id]' || selector === `[data-download-post-id="${el.dataset.downloadPostId}"]`,
+  ));
+  vi.stubGlobal('CSS', { escape: (id: string) => id });
+  vi.stubGlobal('window', { addEventListener: vi.fn() });
+  vi.stubGlobal('document', { getElementById: () => dialog, querySelectorAll });
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.stubGlobal('indexedDB', undefined);
+  const gm = vi.fn();
+  vi.stubGlobal('GM_download', gm);
+  bindDownloadPanel({} as AppState);
+  await downloads.ready();
+  querySelectorAll.mockClear();
+  const post = { id: '9001', fileUrl: 'https://example.com/9001.jpg' } as Post;
+  updateDownloadButton(card.element, post.id);
+  updateDownloadButton(viewer.element, post.id);
+  const first = downloads.download(post, '9001.jpg');
+  expect(card.classes.get('dmh-download-loading')).toBe(true);
+  expect(viewer.attributes.get('aria-busy')).toBe('true');
+  card = button();
+  updateDownloadButton(card.element, post.id);
+  expect(card.attributes.get('aria-busy')).toBe('true');
+  await Promise.resolve();
+  gm.mock.calls[0][0].onerror({ error: 'network' });
+  await expect(first).rejects.toThrow('下载失败');
+  expect(card.classes.get('dmh-download-loading')).toBe(false);
+  expect(viewer.attributes.get('aria-busy')).toBe('false');
+  expect(downloads.failures.has(post.id)).toBe(true);
+  expect(card.classes.get('dmh-download-failed')).toBe(true);
+  expect(card.element.dataset.downloadIconState).toBe('failed');
+  expect(card.element.innerHTML).toBe(icons.downloadFailed);
+  expect(card.attributes.get('aria-label')).toBe('下载失败，点击重试');
+  expect(card.attributes.get('data-i18n-aria-label')).toBe('下载失败，点击重试');
+  expect(viewer.classes.get('dmh-download-failed')).toBe(true);
+  expect(viewer.element.innerHTML).toBe(icons.downloadFailed);
+  expect(viewer.attributes.get('aria-label')).toBe('下载失败，点击重试');
+  expect(viewer.attributes.get('data-dmh-tooltip')).toBe('下载失败，点击重试');
+
+  // 重新挂载的卡片也要读取失败表，而不是依赖之前的 DOM 状态。
+  card = button();
+  updateDownloadButton(card.element, post.id);
+  expect(card.classes.get('dmh-download-failed')).toBe(true);
+  expect(card.element.innerHTML).toBe(icons.downloadFailed);
+
+  // 重试进行中失败记录仍在表内，忙碌状态优先于失败状态，图标不应残留失败提示。
+  const retry = downloads.download(post, '9001.jpg');
+  expect(card.classes.get('dmh-download-failed')).toBe(false);
+  expect(card.classes.get('dmh-download-loading')).toBe(true);
+  expect(card.element.dataset.downloadIconState).toBe('loading');
+  expect(card.attributes.get('aria-label')).toBe('下载中...');
+  expect(viewer.classes.get('dmh-download-failed')).toBe(false);
+  expect(viewer.attributes.get('aria-busy')).toBe('true');
+  await Promise.resolve();
+  gm.mock.calls[1][0].onerror({ error: 'network' });
+  await expect(retry).rejects.toThrow('下载失败');
+  expect(card.classes.get('dmh-download-loading')).toBe(false);
+  expect(card.classes.get('dmh-download-failed')).toBe(true);
+  expect(card.element.innerHTML).toBe(icons.downloadFailed);
+
+  const batch = downloads.downloadBatch([{ post, filename: '9001.jpg' }]);
+  updateDownloadButton(viewer.element, '9002');
+  card = button();
+  updateDownloadButton(card.element, post.id);
+  await Promise.resolve();
+  gm.mock.calls[2][0].onload();
+  await batch;
+  expect(card.attributes.get('aria-busy')).toBe('false');
+  expect(card.classes.get('dmh-downloaded')).toBe(true);
+  expect(card.classes.get('dmh-download-failed')).toBe(false);
+  expect(downloads.failures.has(post.id)).toBe(false);
+  expect(viewer.element.dataset.downloadPostId).toBe('9002');
+  expect(viewer.classes.get('dmh-downloaded')).toBe(false);
+  expect(querySelectorAll.mock.calls.every(([selector]) => selector === '[data-download-post-id="9001"]')).toBe(true);
+});

@@ -13,6 +13,7 @@ import {
   saveThemeMode,
   saveViewerPreloadCount,
   saveViewerLayout,
+  saveUgoiraConvertSettings,
 } from './state';
 
 afterEach(() => {
@@ -146,6 +147,28 @@ describe('viewer settings', () => {
     vi.stubGlobal('GM_setValue', setValue);
     saveViewerPreloadCount(0);
     expect(setValue).toHaveBeenCalledWith('danbooru-masonry.viewerPreloadCount', 0);
+  });
+});
+
+describe('ugoira conversion settings', () => {
+  it('defaults to zip and restores saved conversion settings', () => {
+    stubSettings(new Map());
+    expect(createState({} as BooruAdapter).ugoiraConvert.format).toBe('zip');
+
+    stubSettings(new Map([['danbooru-masonry.ugoiraConvert', { format: 'mp4', mp4Bitrate: 40 }]]));
+    const state = createState({} as BooruAdapter);
+    expect(state.ugoiraConvert.format).toBe('mp4');
+    expect(state.ugoiraConvert.mp4Bitrate).toBe(40);
+    expect(state.ugoiraConvert.gifQuality).toBe(10);
+  });
+
+  it('persists conversion settings as a whole object', () => {
+    stubSettings(new Map());
+    const setValue = vi.fn();
+    vi.stubGlobal('GM_setValue', setValue);
+    const settings = createState({} as BooruAdapter).ugoiraConvert;
+    saveUgoiraConvertSettings(settings);
+    expect(setValue).toHaveBeenCalledWith('danbooru-masonry.ugoiraConvert', settings);
   });
 });
 
