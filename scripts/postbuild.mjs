@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const output = join(process.cwd(), 'dist', 'danbooru-masonry.user.js');
@@ -46,3 +46,18 @@ const header = `// ==UserScript==\n\
 // ==/UserScript==\n\n`;
 writeFileSync(output, header + body, 'utf8');
 console.log(`Built ${output}`);
+
+// Only sync this workspace when its local Tampermonkey loader is present.
+const localDir = join(process.cwd(), '..', 'build');
+const loader = join(localDir, 'danbooru-masonry-local.user.js');
+if (existsSync(loader)) {
+  const metadata = readFileSync(loader, 'utf8');
+  const directives = (text) => text.match(/^\/\/ @(?:grant|connect|match|run-at)\s+.+$/gm) ?? [];
+  const missing = directives(header).filter((line) => !directives(metadata).includes(line));
+  if (missing.length) throw new Error(`Update local loader metadata before testing: ${missing.join(', ')}`);
+  const target = join(localDir, 'danbooru-masonry.js');
+  const stamp = new Date().toISOString();
+  writeFileSync(target + '.tmp', `console.info('[Danbooru Masonry] 本地构建 ${stamp}');\n${body}`, 'utf8');
+  renameSync(target + '.tmp', target);
+  console.log(`Updated ${target} (${stamp})`);
+}

@@ -1,10 +1,10 @@
-import GIF from 'gif.js';
-import gifWorkerSource from 'gif.js/dist/gif.worker?raw';
+import GIFEncoder from 'gif.js/src/GIFEncoder.js';
+import { encodeGifFrame, gifCheckpoint, repeatGifFrame, type GifFrameData } from './gifFrame';
 import { ArrayBufferTarget as Mp4ArrayBufferTarget, Muxer as Mp4Muxer } from 'mp4-muxer';
-import { fetchUgoiraFrameMeta, readUgoiraFrames, type UgoiraConvertSettings } from './ugoira';
+import { fetchUgoiraFrameMeta, readUgoiraAnimation, type UgoiraConvertSettings } from './ugoira';
 
 type FrameSource = Blob[] | ImageBitmap[];
-type ConvertProgress = (progress: number) => void;
+type ConvertProgress = (progress: number, currentFrame?: number, totalFrames?: number) => void;
 type VideoScope = { VideoEncoder?: typeof VideoEncoder; VideoFrame?: typeof VideoFrame };
 
 declare const unsafeWindow: VideoScope | undefined;
@@ -34,20 +34,7 @@ export function isVideoEncodingSupported(): boolean {
   return typeof scope.VideoEncoder === 'function' && typeof scope.VideoFrame === 'function';
 }
 
-function abortReason(signal?: AbortSignal): Error {
-  const reason: unknown = signal?.reason;
-  if (reason instanceof Error) return reason;
-  const error = new Error('动图转换已取消。');
-  error.name = 'AbortError';
-  return error;
-}
-
-let gifWorkerUrl = '';
-function getGifWorkerUrl(): string {
-  gifWorkerUrl ||= URL.createObjectURL(new Blob([gifWorkerSource], { type: 'text/javascript' }));
-  return gifWorkerUrl;
-}
-
+// Danbooru 的 CSP 不允许 blob Worker。直接使用 gif.js 的编码器，逐帧释放位图。
 export async function gif(
   frames: FrameSource,
   delays: number[],
@@ -55,105 +42,193 @@ export async function gif(
   signal?: AbortSignal,
   onProgress?: ConvertProgress,
 ): Promise<Blob> {
-  signal?.throwIfAborted();
-  if (isBlobArray(frames))
-    frames = await Promise.all(frames.map((frame) => createImageBitmap(frame)));
-  signal?.throwIfAborted();
-
   const canvas = document.createElement('canvas');
-  const width = (canvas.width = frames[0].width);
-  const height = (canvas.height = frames[0].height);
   const context = canvas.getContext('2d', { willReadFrequently: true })!;
-
-  let resolveConvert!: (blob: Blob) => void;
-  let rejectConvert!: (reason?: unknown) => void;
-  const convertPromise = new Promise<Blob>((resolve, reject) => {
-    resolveConvert = resolve;
-    rejectConvert = reject;
-  });
-
-  const encoder = new GIF({
-    workers: 2,
-    quality,
-    width,
-    height,
-    workerScript: getGifWorkerUrl(),
-  });
-  encoder.on('progress', (progress: number) => onProgress?.(progress * 100));
-  encoder.on('abort', () => rejectConvert(abortReason(signal)));
-  encoder.on('finished', (blob: Blob) => resolveConvert(blob));
-  signal?.addEventListener(
-    'abort',
-    () => {
-      encoder.abort();
-    },
-    { once: true },
-  );
-
-  frames.forEach((bitmap, index) => {
-    context.drawImage(bitmap, 0, 0);
-    encoder.addFrame(context, { copy: true, delay: delays[index] });
-    bitmap.close();
-  });
-  encoder.render();
-  return convertPromise;
+  let encoder: GIFEncoder | undefined;
+  const checkpoint = gifCheckpoint(signal);
+  const cache = new WeakMap<Blob, GifFrameData>();
+  const timings = { paletteMs: 0, mappingMs: 0, compressionMs: 0, decodeMs: 0, reused: 0 };
+  const startedAt = performance.now();
+  let elapsed = 0;
+  let encoded = 0;
+  let next = 0;
+  try {
+    while (next < frames.length) {
+      signal?.throwIfAborted();
+      const index = next++;
+      // GIF 以 10ms 为单位。重复帧仍按本次的时间边界写入延迟。
+      elapsed += delays[index];
+      const duration = Math.max(10, Math.round(elapsed / 10) * 10 - encoded);
+      encoded += duration;
+      const source = frames[index];
+      const cached = source instanceof Blob ? cache.get(source) : undefined;
+      if (cached && encoder) {
+        timings.reused++;
+        encoder.setDelay(duration);
+        await repeatGifFrame(encoder, cached, checkpoint);
+      } else {
+        const decodeStart = performance.now();
+        const bitmap = source instanceof Blob ? await createImageBitmap(source) : source;
+        try {
+          signal?.throwIfAborted();
+          if (!encoder) {
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+            encoder = new GIFEncoder(canvas.width, canvas.height);
+            encoder.setRepeat(0);
+            encoder.writeHeader();
+          }
+          context.clearRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(bitmap, 0, 0);
+          encoder.setDelay(duration);
+          const rgba = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          timings.decodeMs += performance.now() - decodeStart;
+          const data = await encodeGifFrame(encoder, rgba, canvas.width, canvas.height, quality, timings, checkpoint);
+          if (source instanceof Blob) cache.set(source, data);
+        } finally {
+          bitmap.close();
+        }
+      }
+      onProgress?.(((index + 1) / frames.length) * 100, index + 1, frames.length);
+      await checkpoint();
+    }
+    signal?.throwIfAborted();
+    if (!encoder) throw new Error('该动图缺少帧延迟信息，无法转换。');
+    encoder.finish();
+    const { pages, cursor } = encoder.stream();
+    pages[pages.length - 1] = pages[pages.length - 1].subarray(0, cursor);
+    return new Blob(pages, { type: 'image/gif' });
+  } finally {
+    const elapsedMs = Math.round(performance.now() - startedAt);
+    if (elapsedMs >= 5000) {
+      console.info('[Danbooru Masonry] GIF 耗时', { ...timings, elapsedMs, quality, frames: next });
+    }
+    if (!isBlobArray(frames)) {
+      for (; next < frames.length; next++) frames[next].close();
+    }
+    canvas.width = canvas.height = 0;
+  }
 }
+
+const MP4_QUEUE_LIMIT = 3;
+const MP4_STALL_MS = 30_000;
+
+
 
 export async function mp4(
   frames: FrameSource,
   delays: number[],
   bitrate: number,
   signal?: AbortSignal,
+  onProgress?: ConvertProgress,
 ): Promise<Blob> {
-  signal?.throwIfAborted();
-  if (isBlobArray(frames))
-    frames = await Promise.all(frames.map((frame) => createImageBitmap(frame)));
-  signal?.throwIfAborted();
-
-  let width = frames[0].width;
-  let height = frames[0].height;
-  // H264 only supports even sized frames.
-  if (width % 2 !== 0) width += 1;
-  if (height % 2 !== 0) height += 1;
-
-  const muxer = new Mp4Muxer({
-    target: new Mp4ArrayBufferTarget(),
-    video: { codec: 'avc', width, height },
-    fastStart: 'in-memory',
-  });
-  const scope = getVideoScope();
-  const VideoEncoderCtor = scope.VideoEncoder ?? VideoEncoder;
-  const VideoFrameCtor = scope.VideoFrame ?? VideoFrame;
-  const videoEncoder = new VideoEncoderCtor({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-    error: (error) => console.error('[Danbooru Masonry] ugoira mp4 encoder error:', error),
-  });
-  videoEncoder.configure({ codec: 'avc1.420034', width, height, bitrate: bitrate * 1e6 });
-
-  let timestamp = 0;
   const durations = delays.map((delay) => delay * 1000);
-  const videoFrames: VideoFrame[] = [];
-  signal?.addEventListener(
-    'abort',
-    () => {
-      videoFrames.forEach((frame) => frame.close());
-    },
-    { once: true },
-  );
-  for (const [index, frame] of frames.entries()) {
-    const videoFrame = new VideoFrameCtor(frame, { duration: durations[index], timestamp });
-    videoEncoder.encode(videoFrame);
-    videoFrames.push(videoFrame);
-    frame.close();
-    timestamp += durations[index];
+  let timestamp = 0;
+  let next = 0;
+  let encoder: VideoEncoder | undefined;
+  let muxer: Mp4Muxer<Mp4ArrayBufferTarget>;
+  let failure: unknown;
+  let wake: (() => void) | undefined;
+  let progressAt = performance.now();
+  // 正常由 dequeue 唤醒。事件缺失时定期复查，编码或最终输出停滞时也能退出。
+  const wait = async (pending: () => boolean) => {
+    progressAt = performance.now();
+    while (!failure && pending()) {
+      signal?.throwIfAborted();
+      if (performance.now() - progressAt >= MP4_STALL_MS) throw new Error('MP4 编码长时间无进展，请重试。');
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 100);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      wake = undefined;
+    }
+  };
+  const stop = () => {
+    wake?.();
+    if (encoder && encoder.state !== 'closed') encoder.close();
+  };
+  try {
+    signal?.throwIfAborted();
+    if (!frames.length || frames.length !== delays.length) throw new Error('MP4 帧数量与延迟不匹配。');
+    const scope = getVideoScope();
+    const VideoEncoderCtor = scope.VideoEncoder ?? VideoEncoder;
+    const VideoFrameCtor = scope.VideoFrame ?? VideoFrame;
+    encoder = new VideoEncoderCtor({
+      output: (chunk, meta) => {
+        try {
+          muxer.addVideoChunk(chunk, meta);
+          progressAt = performance.now();
+        } catch (error) {
+          failure = error;
+          stop();
+        }
+      },
+      error: (error) => {
+        failure = error;
+        wake?.();
+      },
+    });
+    if ('ondequeue' in encoder) encoder.ondequeue = () => wake?.();
+    signal?.addEventListener('abort', stop, { once: true });
+    while (next < frames.length) {
+      // 等编码器腾出空间再解码，避免一次保留整段动画的原始像素。
+      if (encoder.encodeQueueSize >= MP4_QUEUE_LIMIT) {
+        await wait(() => encoder!.encodeQueueSize >= MP4_QUEUE_LIMIT);
+      }
+      signal?.throwIfAborted();
+      if (failure) throw failure;
+      const index = next++;
+      const source = frames[index];
+      const bitmap = source instanceof Blob ? await createImageBitmap(source) : source;
+      try {
+        signal?.throwIfAborted();
+        if (failure) throw failure;
+        if (index === 0) {
+          // H.264 要求宽高为偶数。
+          const width = bitmap.width + bitmap.width % 2;
+          const height = bitmap.height + bitmap.height % 2;
+          muxer = new Mp4Muxer({
+            target: new Mp4ArrayBufferTarget(),
+            video: { codec: 'avc', width, height },
+            fastStart: 'in-memory',
+          });
+          encoder.configure({ codec: 'avc1.420034', width, height, bitrate: bitrate * 1e6 });
+        }
+        const frame = new VideoFrameCtor(bitmap, { duration: durations[index], timestamp });
+        try {
+          encoder.encode(frame);
+        } finally {
+          frame.close();
+        }
+        timestamp += durations[index];
+        onProgress?.((next / frames.length) * 100, next, frames.length);
+      } finally {
+        bitmap.close();
+      }
+    }
+    let flushing = true;
+    void encoder.flush().catch(error => { failure = error; }).finally(() => {
+      flushing = false;
+      wake?.();
+    });
+    await wait(() => flushing);
+    signal?.throwIfAborted();
+    if (failure) throw failure;
+    muxer!.finalize();
+    return new Blob([repairMp4FrameDurations(muxer!.target.buffer, durations)], { type: 'video/mp4' });
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw failure ?? error;
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    stop();
+    if (!isBlobArray(frames)) {
+      for (; next < frames.length; next++) frames[next].close();
+    }
   }
-  await videoEncoder.flush();
-  videoEncoder.close();
-  videoFrames.forEach((frame) => frame.close());
-  signal?.throwIfAborted();
-
-  muxer.finalize();
-  return new Blob([repairMp4FrameDurations(muxer.target.buffer, durations)], { type: 'video/mp4' });
 }
 
 interface Mp4Box {
@@ -326,7 +401,7 @@ export interface UgoiraConvertTask {
   settings: UgoiraConvertSettings;
   origin?: string;
   signal?: AbortSignal;
-  onProgress?: (progress: number) => void;
+  onProgress?: ConvertProgress;
 }
 
 /** 把 ugoira ZIP 解码为帧并转换成设置指定的格式。 */
@@ -334,10 +409,16 @@ export async function convertUgoiraZip(task: UgoiraConvertTask): Promise<Blob> {
   const { postId, zipBlob, settings, signal, onProgress } = task;
   signal?.throwIfAborted();
   const origin = task.origin || (typeof location !== 'undefined' ? location.origin : '');
-  const meta = await fetchUgoiraFrameMeta(origin, postId);
+  // 部分 ZIP 自带帧清单，元数据请求失败时仍可转换。
+  let metadataError: unknown;
+  const meta = await fetchUgoiraFrameMeta(origin, postId, signal).catch((error) => {
+    metadataError = error;
+    return null;
+  });
   signal?.throwIfAborted();
-  const frames = await readUgoiraFrames(zipBlob, meta);
-  return convertUgoiraFrames(frames, meta.delays, settings, signal, onProgress);
+  const { frames, delays } = await readUgoiraAnimation(zipBlob, meta, metadataError, signal);
+  signal?.throwIfAborted();
+  return convertUgoiraFrames(frames, delays, settings, signal, onProgress);
 }
 
 /** 按设置的格式编码帧（不处理 ZIP / 元数据）。支持 GIF、MP4，ZIP 表示不转换。 */
@@ -349,14 +430,16 @@ export async function convertUgoiraFrames(
   onProgress?: ConvertProgress,
 ): Promise<Blob> {
   const format = settings.format;
-  if (format === 'zip') throw new Error('未选择动图转换格式。');
+  if (format === 'zip' || format === 'webm') throw new Error('未选择动图转换格式。');
   switch (format) {
     case 'gif':
+      onProgress?.(0, 0, frames.length);
       return gif(frames, delays, settings.gifQuality, signal, onProgress);
     case 'mp4':
       if (!isVideoEncodingSupported())
         throw new Error('当前浏览器不支持 WebCodecs，无法转换 MP4。');
-      return mp4(frames, delays, settings.mp4Bitrate, signal);
+      onProgress?.(0, 0, frames.length);
+      return mp4(frames, delays, settings.mp4Bitrate, signal, onProgress);
     default:
       throw new Error('不支持的动图格式。');
   }

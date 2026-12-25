@@ -3,6 +3,7 @@ import type { AppState } from '../core/state';
 import type { Post } from '../adapters/types';
 import { downloads } from '../core/downloads';
 import { icons } from './icons';
+import { setLanguage } from './i18n';
 import { updateDownloadButton } from './downloadButtons';
 import { bindDownloadPanel } from './downloads';
 
@@ -16,11 +17,53 @@ function button(id = '') {
   const classes = new Map<string, boolean>();
   const element = {
     id, dataset: {}, innerHTML: '',
+    style: { setProperty: vi.fn(), removeProperty: vi.fn() },
     setAttribute: attributes.set.bind(attributes),
     classList: { toggle: classes.set.bind(classes) },
   } as unknown as HTMLElement;
   return { element, attributes, classes };
 }
+
+it('shows byte counts without inventing a percent and localizes viewer details', () => {
+  const viewer = button('dmh-download');
+  vi.spyOn(downloads, 'isDownloading').mockReturnValue(true);
+  const progress = vi.spyOn(downloads, 'getDownloadProgress').mockReturnValue({ phase: 'downloading', loaded: 524288 });
+  setLanguage('en');
+  try {
+    updateDownloadButton(viewer.element, '1');
+    expect(viewer.element.dataset.downloadCaption).toBeUndefined();
+    expect(viewer.attributes.get('data-dmh-tooltip')).toBe('Downloading 512 KB');
+    progress.mockReturnValue({ phase: 'downloading', loaded: 524288, total: 1048576, percent: 50 });
+    updateDownloadButton(viewer.element, '1');
+    expect(viewer.element.dataset.downloadCaption).toBe('50%');
+    expect(viewer.attributes.get('aria-label')).toBe('Downloading 50% · 512 KB / 1 MB');
+    progress.mockReturnValue({ phase: 'finalizing', format: 'mp4' });
+    updateDownloadButton(viewer.element, '2');
+    expect(viewer.element.dataset.downloadCaption).toBeUndefined();
+    expect(viewer.attributes.get('aria-label')).toBe('Finalizing MP4…');
+  } finally {
+    setLanguage('zh-CN');
+  }
+});
+
+it('reflects GIF progress changes without switching the loading state', () => {
+  const card = button();
+  vi.spyOn(downloads, 'isDownloading').mockReturnValue(true);
+  const progress = vi.spyOn(downloads, 'getDownloadProgress').mockReturnValue({ phase: 'downloading', format: 'zip', percent: 20 });
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCaption).toBe('ZIP 20%');
+  expect(card.element.innerHTML).toBe(icons.downloadProgress);
+  expect(card.element.style.setProperty).toHaveBeenCalledWith('--dmh-remaining', '80');
+  progress.mockReturnValue({ phase: 'converting', format: 'gif', percent: 68, currentFrame: 17, totalFrames: 25 });
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCaption).toBe('GIF 68%');
+  expect(card.attributes.get('aria-label')).toBe('转换 GIF 68% · 17/25');
+  expect(card.attributes.get('data-dmh-tooltip')).toBe('转换 GIF 68% · 17/25');
+  progress.mockReturnValue(undefined);
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCaption).toBeUndefined();
+  expect(card.attributes.get('aria-label')).toBe('下载中...');
+});
 
 it('updates remounted cards and the current viewer with the panel closed, including failure and retry', async () => {
   const dialog = { open: false, addEventListener: vi.fn(), querySelectorAll: vi.fn(() => []) };
@@ -31,7 +74,10 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   ));
   vi.stubGlobal('CSS', { escape: (id: string) => id });
   vi.stubGlobal('window', { addEventListener: vi.fn() });
-  vi.stubGlobal('document', { getElementById: () => dialog, querySelectorAll });
+  vi.stubGlobal('document', {
+    getElementById: (id: string) => ['dmh-download-manager', 'dmh-download-manager-open'].includes(id) ? dialog : null,
+    querySelectorAll,
+  });
   vi.stubGlobal('BroadcastChannel', undefined);
   vi.stubGlobal('indexedDB', undefined);
   const gm = vi.fn();
@@ -95,6 +141,14 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   expect(card.attributes.get('aria-busy')).toBe('false');
   expect(card.classes.get('dmh-downloaded')).toBe(true);
   expect(card.classes.get('dmh-download-failed')).toBe(false);
+  expect(downloads.failures.has(post.id)).toBe(false);
+  const again = downloads.redownload(post, '9001.jpg');
+  expect(card.attributes.get('aria-busy')).toBe('true');
+  await Promise.resolve();
+  gm.mock.calls[3][0].onerror({ error: 'not_succeeded', details: { error: 'USER_CANCELED' } });
+  await expect(again).rejects.toMatchObject({ name: 'AbortError' });
+  expect(card.attributes.get('aria-busy')).toBe('false');
+  expect(card.classes.get('dmh-downloaded')).toBe(true);
   expect(downloads.failures.has(post.id)).toBe(false);
   expect(viewer.element.dataset.downloadPostId).toBe('9002');
   expect(viewer.classes.get('dmh-downloaded')).toBe(false);

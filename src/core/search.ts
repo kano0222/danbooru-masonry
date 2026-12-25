@@ -1,7 +1,9 @@
 import type { AppState } from './state';
+import { invalidateLayout } from './masonry';
 import { setText } from '../utils/dom';
 
 export function resetSearch(state: AppState, tags: string, page = 1): void {
+  invalidateLayout(state);
   state.tags = tags.trim();
   state.page = page;
   state.totalPages = null;

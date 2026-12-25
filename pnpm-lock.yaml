@@ -4,13 +4,18 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  gif.js@0.2.0:
+    hash: 2jvl3btywjg3ysgnutwdtjuacq
+    path: patches/gif.js@0.2.0.patch
+
 importers:
 
   .:
     dependencies:
       gif.js:
         specifier: ^0.2.0
-        version: 0.2.0
+        version: 0.2.0(patch_hash=2jvl3btywjg3ysgnutwdtjuacq)
       mp4-muxer:
         specifier: ^5.1.5
         version: 5.2.2
@@ -1775,7 +1780,7 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
-  gif.js@0.2.0: {}
+  gif.js@0.2.0(patch_hash=2jvl3btywjg3ysgnutwdtjuacq): {}
 
   glob-parent@6.0.2:
     dependencies:

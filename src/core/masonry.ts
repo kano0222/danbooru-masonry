@@ -1,5 +1,8 @@
 import type { AppState } from './state';
 
+// 油猴沙箱可能代理全局访问，布局和滚动循环复用本地引用。
+const { floor, min, max, round } = Math;
+
 export const LOAD_OFFSET_PX = 900;
 export const CARD_WIDTH = 220;
 export const DEFAULT_CARD_WIDTH = 280;
@@ -36,14 +39,30 @@ export function calculateLayout(
   targetCardWidth: number,
   layout: ListLayout,
 ): CardPosition[] {
-  if (availableWidth <= 0) return [];
+  return computeLayout(posts, availableWidth, targetCardWidth, layout).positions;
+}
+
+interface LayoutData {
+  positions: CardPosition[];
+  height: number;
+  columnHeights?: number[];
+}
+
+function computeLayout(
+  posts: ReadonlyArray<{ width: number; height: number }>,
+  availableWidth: number,
+  targetCardWidth: number,
+  layout: ListLayout,
+  previous?: LayoutData,
+): LayoutData {
+  if (availableWidth <= 0) return { positions: [], height: 0 };
   if (layout === 'justified') {
     const positions: CardPosition[] = [];
     let top = 0;
     let row: number[] = [];
     let ratioSum = 0;
     const flush = () => {
-      const height = Math.min(targetCardWidth, (availableWidth - (row.length - 1) * CARD_GAP) / ratioSum);
+      const height = min(targetCardWidth, (availableWidth - (row.length - 1) * CARD_GAP) / ratioSum);
       let left = 0;
       for (const ratio of row) {
         const width = ratio * height;
@@ -63,28 +82,51 @@ export function calculateLayout(
       if (ratioSum * targetCardWidth + (row.length - 1) * CARD_GAP >= availableWidth) flush();
     }
     if (row.length) flush();
-    return positions;
+    const height = positions.reduce((bottom, item) => max(bottom, item.top + item.height + CARD_GAP), 0);
+    return { positions, height };
   }
-  const columnCount = Math.max(
+  const columnCount = max(
     1,
-    Math.floor((availableWidth + CARD_GAP) / (targetCardWidth + CARD_GAP)),
+    floor((availableWidth + CARD_GAP) / (targetCardWidth + CARD_GAP)),
   );
   const columnWidth = (availableWidth - (columnCount - 1) * CARD_GAP) / columnCount;
-  const columnHeights = Array.from({ length: columnCount }, () => 0);
-  return posts.map((post, index) => {
+  // 追加时沿用列高和坐标数组，避免复制或扫描旧位置。
+  const columnHeights = previous?.columnHeights ?? Array.from({ length: columnCount }, () => 0);
+  const positions = previous?.positions ?? [];
+  let bottom = previous?.height ?? 0;
+  for (let index = positions.length; index < posts.length; index++) {
+    const post = posts[index];
     const columnIndex = layout === 'grid' ? index % columnCount : findShortestColumn(columnHeights);
     const left = columnIndex * (columnWidth + CARD_GAP);
     const top = columnHeights[columnIndex];
     const height = layout === 'grid' ? columnWidth : getCardHeight(post.width, post.height, columnWidth);
     columnHeights[columnIndex] += height + CARD_GAP;
-    return { left, top, width: columnWidth, height };
-  });
+    positions.push({ left, top, width: columnWidth, height });
+    bottom = max(bottom, top + height + CARD_GAP);
+  }
+  return { positions, height: bottom, columnHeights };
 }
 
-interface LayoutSnapshot {
+interface LayoutSnapshot extends LayoutData {
   signature: string;
-  positions: CardPosition[];
+  posts: AppState['posts'];
   count: number;
+  blockBottoms: number[];
+}
+
+const BLOCK_SIZE = 64;
+
+// 每块保存截至块末尾的最大底边。追加时从旧末尾继续，包含尚未填满的块。
+function indexBottoms(positions: CardPosition[], from: number, bottoms: number[]): number[] {
+  let bottom = bottoms.at(-1) ?? 0;
+  for (let i = from; i < positions.length; i++) {
+    const item = positions[i];
+    bottom = max(bottom, item.top + item.height);
+    if ((i + 1) % BLOCK_SIZE === 0 || i === positions.length - 1) {
+      bottoms[floor(i / BLOCK_SIZE)] = bottom;
+    }
+  }
+  return bottoms;
 }
 
 const layoutSnapshots = new WeakMap<AppState, LayoutSnapshot>();
@@ -104,50 +146,67 @@ export function layoutMasonry(state: AppState): void {
   if (!grid) return;
   const width = grid.clientWidth;
   const signature = `${state.listLayout}|${width}|${state.cardWidth}`;
-  const previous = layoutSnapshots.get(state);
-  const reusable = Boolean(
-    previous && previous.signature === signature && previous.count === state.posts.length,
-  );
-  const positions = reusable && previous
-    ? previous.positions
-    : calculateLayout(state.posts, width, state.cardWidth, state.listLayout);
-  // Only appended posts need their coordinates written; width, layout or card-size changes recalculate all.
-  const fromIndex = reusable
-    ? positions.length
-    : previous && previous.signature === signature && previous.count < state.posts.length &&
-        state.listLayout !== 'justified'
-      ? previous.count
-      : 0;
-  layoutSnapshots.set(state, { signature, positions, count: state.posts.length });
+  const cached = layoutSnapshots.get(state);
+  const previous = cached?.signature === signature && cached.posts === state.posts ? cached : undefined;
+  const count = state.posts.length;
+  // 等高排列追加时可能改变上一行，只有列布局能从旧末尾继续。
+  let layout = previous;
+  let fromIndex = count;
+  if (!layout || layout.count !== count) {
+    const base = previous?.columnHeights && previous.count < count ? previous : undefined;
+    fromIndex = base?.count ?? 0;
+    const data = computeLayout(state.posts, width, state.cardWidth, state.listLayout, base);
+    const blockBottoms = indexBottoms(data.positions, fromIndex, base?.blockBottoms ?? []);
+    layout = { ...data, signature, posts: state.posts, count, blockBottoms };
+    layoutSnapshots.set(state, layout);
+  }
   grid.dataset.layout = state.listLayout;
   const virtualized = isVirtualized(state);
   grid.dataset.virtualized = String(virtualized);
-  const height = `${positions.reduce((bottom, item) => Math.max(bottom, item.top + item.height + CARD_GAP), 0)}px`;
+  const height = `${layout.height}px`;
   if (grid.style.height !== height) grid.style.height = height;
-  updateLayoutCards(state, grid, positions, fromIndex, virtualized);
+  updateLayoutCards(state, grid, layout, fromIndex, virtualized);
 }
 
 export function getVisibleCardIndices(
   positions: CardPosition[], top: number, height: number, focusedIndex?: number,
+  blockBottoms?: number[],
 ): number[] {
+  const start = top - height;
+  const end = top + height * 2;
+  let low = 0;
+  let high = blockBottoms?.length ?? 0;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (blockBottoms![mid] < start) low = mid + 1;
+    else high = mid;
+  }
   const indices: number[] = [];
-  positions.forEach((item, index) => {
-    // Keep Tab and Shift+Tab adjacent even after scrolling away from the focused card.
-    const nearFocus = focusedIndex !== undefined && Math.abs(index - focusedIndex) <= 1;
-    if (nearFocus || (item.top + item.height >= top - height && item.top <= top + height * 2)) {
-      indices.push(index);
+  for (let i = low * BLOCK_SIZE; i < positions.length; i++) {
+    const item = positions[i];
+    // 最短列允许 CARD_GAP 的并列误差，下一张的顶边可能略低于当前数值。
+    if (blockBottoms && item.top > end + CARD_GAP) break;
+    if (item.top + item.height >= start && item.top <= end) indices.push(i);
+  }
+  // 离屏焦点及其键盘导航邻居单独合并，不扫描焦点到视口之间的帖子。
+  if (focusedIndex !== undefined && Number.isInteger(focusedIndex)) {
+    let at = 0;
+    for (let i = max(0, focusedIndex - 1); i <= min(positions.length - 1, focusedIndex + 1); i++) {
+      while (at < indices.length && indices[at] < i) at++;
+      if (indices[at] !== i) indices.splice(at, 0, i);
     }
-  });
+  }
   return indices;
 }
 
 function updateLayoutCards(
   state: AppState,
   grid: HTMLElement,
-  positions: CardPosition[],
+  layout: LayoutSnapshot,
   fromIndex: number,
   virtualized: boolean,
 ): void {
+  const { positions, blockBottoms } = layout;
   if (virtualized) {
     const focused = grid.querySelector<HTMLElement>('.dmh-card:focus-within');
     const indices = getVisibleCardIndices(
@@ -155,6 +214,7 @@ function updateLayoutCards(
       -grid.getBoundingClientRect().top,
       window.innerHeight,
       focused ? Number(focused.dataset.index) : undefined,
+      blockBottoms,
     );
     state.renderLayoutCards?.(indices);
   } else if (fromIndex === 0) {
@@ -192,7 +252,7 @@ export function scheduleVirtualMasonry(state: AppState): void {
     const grid = document.getElementById('dmh-grid');
     const snapshot = layoutSnapshots.get(state);
     if (grid && snapshot && state.started && isVirtualized(state)) {
-      updateLayoutCards(state, grid, snapshot.positions, snapshot.count, true);
+      updateLayoutCards(state, grid, snapshot, snapshot.count, true);
     }
   }));
 }
@@ -216,14 +276,14 @@ export function findShortestColumn(
   columnHeights: number[],
   tieTolerance = CARD_GAP,
 ): number {
-  const shortestHeight = Math.min(...columnHeights);
+  const shortestHeight = min(...columnHeights);
   return columnHeights.findIndex((height) => height <= shortestHeight + tieTolerance);
 }
 
 function getCardHeight(width: number, height: number, cardWidth: number): number {
   if (!width || !height) return cardWidth;
-  return Math.min(
+  return min(
     cardWidth * MAX_CARD_HEIGHT_RATIO,
-    Math.max(80, Math.round((cardWidth * height) / width)),
+    max(80, round((cardWidth * height) / width)),
   );
 }

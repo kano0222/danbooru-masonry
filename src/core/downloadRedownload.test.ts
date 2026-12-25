@@ -9,8 +9,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('downloadPost redownload confirmation', () => {
-  it('asks before downloading a completed post again and honors cancel/confirm', async () => {
+describe('downloadPost manual redownload', () => {
+  it('downloads a completed post again without asking for confirmation', async () => {
     vi.stubGlobal('document', { getElementById: () => null });
     const gm = vi.fn();
     vi.stubGlobal('GM_download', gm);
@@ -28,12 +28,7 @@ describe('downloadPost redownload confirmation', () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal('window', { confirm });
     downloadPost(post, DEFAULT_DOWNLOAD_FILENAME_TEMPLATES);
-    expect(confirm).toHaveBeenCalledExactlyOnceWith('该图片已下载，是否重新下载？');
-    expect(gm).toHaveBeenCalledTimes(1);
-
-    confirm.mockReturnValue(true);
-    downloadPost(post, DEFAULT_DOWNLOAD_FILENAME_TEMPLATES);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(gm).toHaveBeenCalledTimes(2));
     gm.mock.calls[1][0].onload();
     await vi.waitFor(() => expect(downloads.isDownloading(post.id)).toBe(false));

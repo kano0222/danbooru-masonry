@@ -1,28 +1,76 @@
 import { downloads } from '../core/downloads';
+import type { DownloadProgress } from '../core/downloadProgress';
 import { icons } from './icons';
 import { localizeAttribute } from './i18n';
 
+function bytes(value: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${Number(value.toFixed(unit ? 1 : 0))} ${units[unit]}`;
+}
+
+function formatName(format: DownloadProgress['format']) {
+  return format === 'webm' ? 'WebM' : format?.toUpperCase();
+}
+
+export function describeDownloadProgress(progress: DownloadProgress) {
+  const { phase, format, loaded, total, currentFrame, totalFrames, percent } = progress;
+  const type = formatName(format);
+  const caption = [type, percent === undefined ? '' : `${percent}%`].filter(Boolean).join(' ');
+  switch (phase) {
+    case 'canceling': return '正在取消…';
+    case 'preparing': return '下载中...';
+    case 'authorizing': return '等待授权…';
+    case 'extracting': return '解析动图…';
+    case 'saving': return '保存中…';
+    case 'finalizing': return `封装 ${type}…`;
+    case 'converting': return `转换 ${caption}` + (totalFrames ? ` · ${currentFrame}/${totalFrames}` : '');
+    case 'downloading': {
+      const size = loaded === undefined ? '' : bytes(loaded) + (total ? ` / ${bytes(total)}` : '');
+      const details = [caption, size].filter(Boolean).join(' · ');
+      return details ? `正在下载 ${details}` : '下载中...';
+    }
+  }
+}
+
 export function updateDownloadButton(button: HTMLElement, postId: string): void {
-  const downloaded = downloads.has(postId);
-  // 重试进行中失败记录仍在表内，忙碌状态优先，避免图标在失败和加载之间闪烁。
-  const loading = !downloaded && downloads.isDownloading(postId);
+  const loading = downloads.isDownloading(postId);
+  const downloaded = !loading && downloads.has(postId);
   const failed = !downloaded && !loading && downloads.failures.has(postId);
   const iconState = downloaded ? 'downloaded' : loading ? 'loading' : failed ? 'failed' : 'idle';
-  const previous = button.dataset.downloadIconState;
-  if (button.dataset.downloadPostId !== postId) button.dataset.downloadPostId = postId;
-  if (previous === iconState) return;
-  if (downloaded || failed || !previous || previous === 'downloaded' || previous === 'failed') {
-    button.innerHTML = downloaded ? icons.downloaded : failed ? icons.downloadFailed : icons.download;
+  const progress = loading ? downloads.getDownloadProgress(postId, true) : undefined;
+  const label = progress ? describeDownloadProgress(progress) : failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '已下载，点击重新下载' : '下载原图';
+  const data = button.dataset;
+  const previous = data.downloadIconState;
+  if (data.downloadPostId === postId && previous === iconState &&
+      data.downloadPhase === progress?.phase && data.downloadLabel === label) return;
+  data.downloadPostId = postId;
+  data.downloadLabel = label;
+  const hadRing = data.downloadPhase !== undefined;
+  if (previous !== iconState || hadRing !== Boolean(progress)) {
+    button.innerHTML = downloaded ? icons.downloaded : failed ? icons.downloadFailed : progress ? icons.downloadProgress : icons.download;
+    data.downloadIconState = iconState;
+    button.classList.toggle('dmh-downloaded', downloaded);
+    button.classList.toggle('dmh-download-loading', loading);
+    button.classList.toggle('dmh-download-failed', failed);
+    button.setAttribute('aria-busy', String(loading));
   }
-  button.dataset.downloadIconState = iconState;
-  button.classList.toggle('dmh-downloaded', downloaded);
-  button.classList.toggle('dmh-download-loading', loading);
-  button.classList.toggle('dmh-download-failed', failed);
-  button.setAttribute('aria-busy', String(loading));
-  // 失败状态仍可点击重试，用可访问名称说明失败与重试动作，不改变原有点击行为。
-  const label = failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '已下载，点击重新下载' : '下载原图';
+  if (progress) data.downloadPhase = progress.phase;
+  else delete data.downloadPhase;
+  if (progress?.percent !== undefined) {
+    button.style.setProperty('--dmh-remaining', String(100 - progress.percent));
+    const prefix = formatName(progress.format);
+    data.downloadCaption = (prefix ? prefix + ' ' : '') + progress.percent + '%';
+  } else if (data.downloadCaption !== undefined) {
+    delete data.downloadCaption;
+    button.style.removeProperty('--dmh-remaining');
+  }
   localizeAttribute(button, 'aria-label', label);
-  if (button.id === 'dmh-download') localizeAttribute(button, 'data-dmh-tooltip', label);
+  localizeAttribute(button, 'data-dmh-tooltip', label);
 }
 
 // 虚拟列表会重建卡片，始终查找当前挂载的按钮，不保留点击时的 DOM 引用。

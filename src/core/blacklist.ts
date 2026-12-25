@@ -12,7 +12,7 @@ export interface BlacklistRule {
 }
 
 type BlacklistTerm =
-  | { type: 'tag'; negative: boolean; pattern: RegExp }
+  | { type: 'tag'; negative: boolean; pattern: RegExp; literal?: string }
   | { type: 'uploader'; negative: boolean; value: string }
   | { type: 'rating'; negative: boolean; value: string }
   | { type: 'score'; negative: boolean; operator: '=' | '<' | '<=' | '>' | '>='; value: number }
@@ -134,12 +134,14 @@ export function parseBlacklistRule(source: string): BlacklistRule | null {
 
 export function isPostBlacklisted(post: Post, config: BlacklistConfig): boolean {
   if (!config.enabled) return false;
-  return config.rules.some((rule) => rule.terms.every((term) => matchesTerm(post, term)));
+  // 缓存只在本次匹配中有效，标签和上传者变更后无需手动失效。
+  const cache: MatchCache = { literalChecks: 0 };
+  return config.rules.some((rule) => rule.terms.every((term) => matchesTerm(post, term, cache)));
 }
 
 export function getPostUploaderId(post: Post): string | null {
   const raw = post.raw as DanbooruRawPost | null;
-  const id = String(raw?.uploader_id ?? '');
+  const id = `${raw?.uploader_id ?? ''}`;
   return /^[1-9]\d*$/.test(id) ? id : null;
 }
 
@@ -149,7 +151,8 @@ function parseTerm(token: string): BlacklistTerm | null {
   if (!value) return null;
   const separator = value.indexOf(':');
   if (separator < 0) {
-    return { type: 'tag', negative, pattern: tagPattern(value) };
+    const literal = isAsciiTag(value) && !value.includes('*') ? value.toLowerCase() : undefined;
+    return { type: 'tag', negative, pattern: tagPattern(value), literal };
   }
 
   const key = value.slice(0, separator).toLowerCase();
@@ -178,10 +181,43 @@ function parseTerm(token: string): BlacklistTerm | null {
   return null;
 }
 
-function matchesTerm(post: Post, term: BlacklistTerm): boolean {
+interface MatchCache {
+  uploaderId?: string | null;
+  literalChecks: number;
+  tags?: Set<string>;
+}
+
+const TagSet = Set;
+function isAsciiTag(tag: string): boolean {
+  return /^[!-~]+$/.test(tag);
+}
+
+function matchesTerm(post: Post, term: BlacklistTerm, cache: MatchCache): boolean {
   let matches = false;
-  if (term.type === 'tag') matches = post.tags.some((tag) => term.pattern.test(tag));
-  if (term.type === 'uploader') matches = getPostUploaderId(post) === term.value;
+  if (term.type === 'tag') {
+    // 少量条件直接短路。重复精确匹配才建立索引，通配符及 Unicode 仍用原正则语义。
+    if (term.literal && ++cache.literalChecks > 3) {
+      if (!cache.tags) {
+        cache.tags = new TagSet<string>();
+        for (const tag of post.tags) {
+          if (isAsciiTag(tag)) cache.tags.add(tag.toLowerCase());
+        }
+      }
+      matches = cache.tags.has(term.literal);
+    } else {
+      const pattern = term.pattern;
+      for (const tag of post.tags) {
+        if (pattern.test(tag)) {
+          matches = true;
+          break;
+        }
+      }
+    }
+  }
+  if (term.type === 'uploader') {
+    if (cache.uploaderId === undefined) cache.uploaderId = getPostUploaderId(post);
+    matches = cache.uploaderId === term.value;
+  }
   if (term.type === 'rating') matches = post.rating.toLowerCase() === term.value;
   if (term.type === 'score') matches = compareNumber(post.score, term.operator, term.value);
   if (term.type === 'status') matches = postHasStatus(post.raw as DanbooruRawPost, term.value);

@@ -1,7 +1,7 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_UGOIRA_CONVERT_SETTINGS } from './ugoira';
-import { convertUgoiraFrames, isVideoEncodingSupported, repairMp4FrameDurations } from './ugoiraConvert';
+import { convertUgoiraFrames, isVideoEncodingSupported, mp4, repairMp4FrameDurations } from './ugoiraConvert';
 
 const MP4_TIMESCALE = 57600;
 
@@ -186,6 +186,56 @@ function expectValidTopLevelBoxes(buffer: ArrayBuffer): void {
   expect(offset).toBe(buffer.byteLength);
 }
 
+describe('GIF on pages without blob workers', () => {
+  it('reuses encoded bytes for repeated images without changing per-frame delays', async () => {
+    const bitmap = vi.fn(async () => ({ width: 1, height: 1, close: vi.fn() }));
+    const context = {
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray([30, 65, 255, 255]) }),
+    };
+    vi.stubGlobal('createImageBitmap', bitmap);
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) });
+    try {
+      const frame = new Blob(['a']);
+      const settings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' as const };
+      const delays = [125, 80, 500];
+      const cached = await convertUgoiraFrames([frame, frame, frame], delays, settings);
+      expect(bitmap).toHaveBeenCalledTimes(1);
+      const baseline = await convertUgoiraFrames(delays.map(() => new Blob(['a'])), delays, settings);
+      expect(await cached.arrayBuffer()).toEqual(await baseline.arrayBuffer());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('encodes and releases bitmaps without creating a Worker or leaking globals', async () => {
+    const worker = vi.fn(() => { throw new Error('blocked by CSP'); });
+    vi.stubGlobal('Worker', worker);
+    const context = {
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray([0, 64, 255, 255]) }),
+    };
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) });
+    const frames = [0, 1].map(() => ({ width: 1, height: 1, close: vi.fn() }));
+    try {
+      const result = await convertUgoiraFrames(frames as unknown as ImageBitmap[], [80, 125], {
+        ...DEFAULT_UGOIRA_CONVERT_SETTINGS,
+        format: 'gif',
+      });
+      expect(result.type).toBe('image/gif');
+      expect(await result.slice(0, 6).text()).toBe('GIF89a');
+      expect(await result.slice(-1).text()).toBe(';');
+      expect(worker).not.toHaveBeenCalled();
+      for (const frame of frames) expect(frame.close).toHaveBeenCalledOnce();
+      for (const key of ['remaining', 'curPixel', 'n_bits']) expect(globalThis).not.toHaveProperty(key);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('ugoira format adapter selection', () => {
   it('rejects zip when a conversion format is required', async () => {
     await expect(convertUgoiraFrames([], [], DEFAULT_UGOIRA_CONVERT_SETTINGS)).rejects.toThrow(
@@ -200,13 +250,109 @@ describe('ugoira format adapter selection', () => {
     ).rejects.toThrow('WebCodecs');
   });
 
-  it.each(['webp', 'png', 'webm', 'bogus'])('rejects removed or unknown formats: %s', async (format) => {
+  it.each(['webp', 'png', 'bogus'])('rejects removed or unknown formats: %s', async (format) => {
     await expect(
       convertUgoiraFrames([], [100], {
         ...DEFAULT_UGOIRA_CONVERT_SETTINGS,
         format: format as never,
       }),
     ).rejects.toThrow('不支持的动图格式');
+  });
+});
+
+describe('MP4 frame lifetime', () => {
+  it.each(['missing event', 'stalled queue', 'stalled flush'])('handles %s without leaking timers or frames', async mode => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+    const frames = Array.from({ length: 5 }, () => ({ width: 320, height: 240, close: vi.fn() }));
+    const close = vi.fn();
+    let encoded = 0;
+    class Encoder {
+      encodeQueueSize = 0;
+      configure() {}
+      encode() {
+        encoded++;
+        if (mode !== 'stalled flush') this.encodeQueueSize++;
+        if (mode === 'missing event') setTimeout(() => this.encodeQueueSize--, 5);
+      }
+      flush() {
+        if (mode === 'missing event') return Promise.reject(new Error('reached flush'));
+        return new Promise(() => {});
+      }
+      close = close;
+    }
+    vi.stubGlobal('VideoFrame', class { close() {} });
+    vi.stubGlobal('VideoEncoder', Encoder);
+    try {
+      const progress = vi.fn();
+      const task = mp4(frames as unknown as ImageBitmap[], frames.map(() => 80), 10, undefined, progress);
+      const check = expect(task).rejects.toThrow(mode === 'missing event' ? 'reached flush' : '无进展');
+      await vi.advanceTimersByTimeAsync(30100);
+      await check;
+      expect(encoded).toBe(mode === 'stalled queue' ? 3 : 5);
+      expect(progress).toHaveBeenCalledTimes(encoded);
+      expect(progress).toHaveBeenLastCalledWith(encoded * 20, encoded, 5);
+      expect(close).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      for (const frame of frames) expect(frame.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['abort', 'error'])('releases submitted and pending frames on %s while the queue is full', async mode => {
+    const frames = Array.from({ length: 8 }, () => ({ width: 320, height: 240, close: vi.fn() }));
+    const controller = new AbortController();
+    const closeFrame = vi.fn();
+    const closeEncoder = vi.fn();
+    let fail!: (error: DOMException) => void;
+    class Encoder {
+      encodeQueueSize = 0;
+      state = 'unconfigured';
+      constructor(options: VideoEncoderInit) { fail = options.error; }
+      configure() { this.state = 'configured'; }
+      encode() { this.encodeQueueSize++; }
+      close() { this.state = 'closed'; closeEncoder(); }
+    }
+    vi.stubGlobal('VideoEncoder', Encoder);
+    vi.stubGlobal('VideoFrame', class { close = closeFrame; });
+    try {
+      const task = mp4(frames as unknown as ImageBitmap[], frames.map(() => 80), 10, controller.signal);
+      expect(closeFrame).toHaveBeenCalledTimes(3);
+      expect(frames[3].close).not.toHaveBeenCalled();
+      if (mode === 'abort') controller.abort();
+      else fail(new DOMException('encoder failed', 'EncodingError'));
+      await expect(task).rejects.toMatchObject({ name: mode === 'abort' ? 'AbortError' : 'EncodingError' });
+      for (const frame of frames) expect(frame.close).toHaveBeenCalledOnce();
+      expect(closeEncoder).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('closes a bitmap if canceled during decode and never decodes the next frame', async () => {
+    const controller = new AbortController();
+    const close = vi.fn();
+    const decode = vi.fn(async () => {
+      controller.abort();
+      return { width: 320, height: 240, close };
+    });
+    const closeEncoder = vi.fn();
+    vi.stubGlobal('createImageBitmap', decode);
+    vi.stubGlobal('VideoFrame', class {});
+    vi.stubGlobal('VideoEncoder', class {
+      state = 'unconfigured';
+      close() { this.state = 'closed'; closeEncoder(); }
+    });
+    try {
+      await expect(mp4([new Blob(), new Blob()], [100, 100], 10, controller.signal))
+        .rejects.toMatchObject({ name: 'AbortError' });
+      expect(decode).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(closeEncoder).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

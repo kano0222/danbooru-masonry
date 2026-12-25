@@ -10,9 +10,10 @@ import { byId } from '../utils/dom';
 import { t } from './i18n';
 
 const FORMAT_LABELS: Record<UgoiraConvertFormat, string> = {
-  zip: 'Zip（不转换）',
-  gif: 'Gif',
-  mp4: 'Mp4',
+  zip: 'ZIP（原始文件）',
+  webm: 'WebM（站点视频，推荐）',
+  gif: 'GIF',
+  mp4: 'MP4',
 };
 
 type NumericUgoiraSetting = 'mp4Bitrate' | 'gifQuality';
@@ -31,7 +32,8 @@ function numberRow(
   min: number,
   max: number,
 ): string {
-  return `<section class="dmh-setting-section">
+  const visible = settings.format === (key === 'mp4Bitrate' ? 'mp4' : 'gif');
+  return `<section class="dmh-setting-section"${visible ? '' : ' hidden'}>
     <label class="dmh-setting-row" for="${id}">
       <span class="dmh-setting-copy"><span class="dmh-setting-label" data-i18n="${label}">${t(label)}</span><span class="dmh-setting-help" data-i18n="${help}">${t(help)}</span></span>
       <input class="dmh-setting-number" id="${id}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${settings[key]}">
@@ -46,18 +48,22 @@ export function renderUgoiraSettings(settings: UgoiraConvertSettings): string {
   ).join('');
   return `<section class="dmh-setting-section">
       <label class="dmh-setting-row" for="dmh-ugoira-format">
-        <span class="dmh-setting-copy"><span class="dmh-setting-label" data-i18n="动图格式">${t('动图格式')}</span><span class="dmh-setting-help" data-i18n="将动图（ugoira）转换为所选格式">${t('将动图（ugoira）转换为所选格式')}</span></span>
+        <span class="dmh-setting-copy"><span class="dmh-setting-label" data-i18n="动图格式">${t('动图格式')}</span><span class="dmh-setting-help" data-i18n="仅适用于 Ugoira 动图">${t('仅适用于 Ugoira 动图')}</span></span>
         <select class="dmh-setting-select" id="dmh-ugoira-format">${formatOptions}</select>
       </label>
     </section>
-    ${numberRow(settings, 'dmh-ugoira-mp4-bitrate', 'mp4Bitrate', 'Mp4 码率（Mbps）', '取值 1-99，默认 20', 1, 99)}
-    ${numberRow(settings, 'dmh-ugoira-gif-quality', 'gifQuality', 'Gif 质量', '数值越低颜色越好，但处理速度显著减慢（1-20）', 1, 20)}
-    <section class="dmh-setting-section"><p class="dmh-setting-help" data-i18n="仅对 Danbooru 的 ugoira（ZIP 动图）生效，转换在浏览器本地完成。">${t('仅对 Danbooru 的 ugoira（ZIP 动图）生效，转换在浏览器本地完成。')}</p></section>`;
+    ${numberRow(settings, 'dmh-ugoira-mp4-bitrate', 'mp4Bitrate', 'MP4 码率（Mbps）', '取值 1-99，默认 20', 1, 99)}
+    ${numberRow(settings, 'dmh-ugoira-gif-quality', 'gifQuality', 'GIF 质量', '数值越低颜色越好，但处理速度显著减慢（1-20）', 1, 20)}
+    <section class="dmh-setting-section"><p class="dmh-setting-help" data-i18n="ZIP 和 WebM 直接从站点下载。MP4 和 GIF 由浏览器在本地转换。">${t('ZIP 和 WebM 直接从站点下载。MP4 和 GIF 由浏览器在本地转换。')}</p></section>`;
 }
 
 export function bindUgoiraConvertSettings(state: AppState): void {
   const apply = (next: UgoiraConvertSettings) => {
     state.ugoiraConvert = next;
+    for (const { id, key } of NUMBER_INPUTS) {
+      const row = byId(id)?.closest<HTMLElement>('.dmh-setting-section');
+      if (row) row.hidden = next.format !== (key === 'mp4Bitrate' ? 'mp4' : 'gif');
+    }
     saveUgoiraConvertSettings(next);
     downloads.ugoiraSettings = next;
   };

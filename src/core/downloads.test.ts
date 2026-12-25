@@ -175,7 +175,7 @@ function createGmDownload() {
   const calls: GmDownloadDetailsLike[] = [];
   const fn = (details: GmDownloadDetailsLike) => {
     calls.push(details);
-    return {};
+    return { abort: () => details.onabort?.() };
   };
   return { calls, fn };
 }
@@ -219,6 +219,36 @@ function createManager(overrides: Partial<DownloadManagerOptions> = {}) {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('DownloadManager.download', () => {
+  it('keeps the latest network data, coalesces progress and rejects stale events', async () => {
+    vi.useFakeTimers();
+    const { manager, gm } = createManager();
+    const notify = vi.fn();
+    manager.subscribe(change => { if (change && 'progressOnly' in change) notify(change); });
+    const task = manager.download(makePost(), '1.png');
+    await vi.advanceTimersByTimeAsync(0);
+    const request = gm.calls[0];
+    expect(manager.getDownloadProgress('1')?.phase).toBe('downloading');
+    expect(manager.getDownloadProgress('1', true)).toBeUndefined();
+    request.onprogress?.({ loaded: 25, total: 100, lengthComputable: false });
+    expect(manager.getDownloadProgress('1')?.loaded).toBe(25);
+    expect(manager.getDownloadProgress('1')?.percent).toBeUndefined();
+    for (let loaded = 26; loaded <= 75; loaded++) request.onprogress?.({ loaded, total: 100 });
+    expect(notify).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(manager.getDownloadProgress('1')?.percent).toBe(75);
+    expect(manager.getDownloadProgress('1', true)?.percent).toBe(75);
+    request.onprogress?.({ loaded: 100, total: 100 });
+    expect(manager.has('1')).toBe(false);
+    request.onload?.();
+    await task;
+    request.onprogress?.({ loaded: 90, total: 100 });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(manager.getDownloadProgress('1')).toBeUndefined();
+    expect(manager.has('1')).toBe(true);
+  });
+
   it('shows a saved file immediately and releases the task if history stalls', async () => {
     vi.useFakeTimers();
     const { manager, store, gm } = createManager();
@@ -409,6 +439,23 @@ describe('DownloadManager.download', () => {
     await expect(promise).resolves.toBe('downloaded');
   });
 
+  it.each([
+    { error: 'not_succeeded', details: { error: { current: 'USER_CANCELED' } } },
+    { error: 'not_succeeded', details: 'Download canceled by the user' },
+    { error: 'not_succeeded', details: { message: 'User cancelled download' } },
+    { error: 'not_succeeded', details: { reason: '用户已取消下载' } },
+    { error: 'not_succeeded', details: { cancelled: true } },
+  ])('excludes explicit manager cancellations from failures: %j', async (reason) => {
+    const { manager, gm } = createManager();
+    const batch = manager.downloadBatch([{ post: makePost(), filename: '1.png' }]);
+    await tick();
+    gm.calls[0].onerror?.(reason);
+    await batch;
+    expect(manager.batch).toMatchObject({ canceled: 1, failed: 0 });
+    expect(manager.failures.size).toBe(0);
+    expect(manager.records).toHaveLength(0);
+  });
+
   it('records not_succeeded as a real network failure instead of a cancellation', async () => {
     const { manager, gm } = createManager();
     const promise = manager.download(makePost({ id: '4' }), '4.png');
@@ -507,6 +554,126 @@ describe('DownloadManager.downloadBatch', () => {
     await promise;
 
     expect(manager.batch).toMatchObject({ completed: 1, skipped: 1, failed: 0 });
+  });
+
+  it('cancels only the selected request and ignores stale callbacks and cancel buttons', async () => {
+    const calls: GmDownloadDetailsLike[] = [];
+    const abort = vi.fn();
+    const { manager } = createManager({ gmDownload: details => { calls.push(details); return { abort }; } });
+    const one = manager.download(makePost({ id: '1' }), 'one.png');
+    const two = manager.download(makePost({ id: '2' }), 'two.png');
+    await tick();
+    const task = manager.getDownloadTasks().active[0];
+    expect(task.filename).toBe('one.png');
+    expect(task.cancel()).toBe(true);
+    expect(task.cancel()).toBe(false);
+    expect(manager.getDownloadTask('1')?.canceling).toBe(true);
+    await expect(one).rejects.toMatchObject({ name: 'AbortError' });
+    const retry = manager.download(makePost({ id: '1' }), 'retry.png');
+    await tick();
+    expect(task.cancel()).toBe(false);
+    calls[0].onload?.();
+    expect(manager.has('1')).toBe(false);
+    calls[1].onload?.();
+    calls[2].onload?.();
+    await Promise.all([two, retry]);
+    expect(abort).toHaveBeenCalledOnce();
+    expect(manager.getDownloadTasks().active).toHaveLength(0);
+    expect(manager.failures.size).toBe(0);
+  });
+
+  it.each(['throw', 'reject', 'false'])('preserves the real browser result on abort failure (%s)', async mode => {
+    let request!: GmDownloadDetailsLike;
+    const { manager } = createManager({ gmDownload: details => {
+      request = details;
+      return { abort() {
+        if (mode === 'throw') throw new Error('unsupported');
+        if (mode === 'reject') return Promise.reject(new Error('unsupported'));
+        return false;
+      } };
+    } });
+    const result = manager.download(makePost({ id: '1' }), 'one.png');
+    await tick();
+    expect(manager.cancelDownload('1')).toBe(mode === 'reject');
+    await tick();
+    expect(manager.getDownloadTask('1')).toMatchObject({ browserCancelOnly: true, canceling: false });
+    request.onload?.();
+    await expect(result).resolves.toBe('downloaded');
+    expect(manager.has('1')).toBe(true);
+    expect(manager.failures.size).toBe(0);
+  });
+
+  it.each(['queryPermission', 'requestPermission'] as const)('cancels during %s without waiting for the dialog', async method => {
+    const directory = new FakeDirectoryHandle('downloads');
+    directory.permission = 'prompt';
+    let reply!: (value: string) => void;
+    const pending = vi.spyOn(directory, method).mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+    const { manager, xhr } = createManager({ showDirectoryPicker: async () => directory });
+    await manager.ready();
+    await manager.chooseDirectory();
+    const task = manager.download(makePost({ id: '1' }), 'one.png');
+    await tick();
+    expect(pending).toHaveBeenCalledOnce();
+    expect(manager.cancelDownload('1')).toBe(true);
+    await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    reply('prompt');
+    await tick();
+    expect(directory.permissionRequests).toBe(0);
+    expect(xhr.calls).toHaveLength(0);
+    expect(manager.failures.size).toBe(0);
+  });
+
+  it.each(['manager', 'browser'])('does not restart a queued download canceled via %s', async source => {
+    const { manager, gm } = createManager();
+    const batch = manager.downloadBatch(['1','2','3'].map(id => ({ post: makePost({ id }), filename: id + '.png' })));
+    const single = manager.download(makePost({ id: '2' }), 'two.png');
+    await tick();
+    expect(manager.getDownloadTasks()).toMatchObject({ queued: ['3'], waiting: 1 });
+    expect(manager.cancelQueued('2')).toBe(false);
+    if (source === 'manager') {
+      expect(manager.cancelDownload('2')).toBe(true);
+      expect(manager.getDownloadProgress('2', true)?.phase).toBe('canceling');
+      expect(manager.getActiveDownloads().find(t => t.id === '2')?.progress.phase).toBe('canceling');
+    } else gm.calls[1].onabort?.();
+    await expect(single).rejects.toMatchObject({ name: 'AbortError' });
+    gm.calls[0].onload?.();
+    await tick();
+    expect(manager.getDownloadTask('3')?.batch).toBe(true);
+    gm.calls[2].onload?.();
+    await batch;
+    expect(manager.batch).toMatchObject({ completed: 2, canceled: 1, failed: 0 });
+    expect(gm.calls).toHaveLength(3);
+  });
+
+  it('waits for browser confirmation when GM_download provides no abort handle', async () => {
+    let request!: GmDownloadDetailsLike;
+    const { manager } = createManager({ gmDownload: details => { request = details; } });
+    const result = manager.download(makePost({ id: '1' }), 'one.png');
+    await tick();
+    expect(manager.getDownloadTask('1')?.browserCancelOnly).toBe(true);
+    expect(manager.cancelDownload('1')).toBe(false);
+    request.onload?.();
+    await expect(result).resolves.toBe('downloaded');
+    expect(manager.has('1')).toBe(true);
+  });
+
+  it('removes queued tasks and continues after canceling the current item', async () => {
+    const { manager, gm } = createManager();
+    const batch = manager.downloadBatch(['1', '2', '3', '4'].map(id => ({ post: makePost({ id }), filename: id + '.png' })));
+    await tick();
+    expect(manager.getDownloadTasks(2)).toMatchObject({ queued: ['2', '3'], waiting: 3 });
+    expect(manager.cancelQueued('2')).toBe(true);
+    expect(manager.cancelQueued('2')).toBe(false);
+    expect(manager.cancelDownload('1')).toBe(true);
+    await tick();
+    expect(manager.getDownloadTasks()).toMatchObject({ active: [{ id: '3', batch: true }], queued: ['4'] });
+    gm.calls[1].onload?.();
+    await tick();
+    gm.calls[2].onload?.();
+    await batch;
+    expect(manager.batch).toMatchObject({ completed: 2, canceled: 2, failed: 0 });
+    expect(manager.batchProcessed).toBe(4);
+    expect(manager.records.map(record => record.id).sort()).toEqual(['3', '4']);
   });
 
   it('aborts the current download when stopping the queue without recording a failure', async () => {
@@ -967,6 +1134,190 @@ describe('DownloadManager.failures', () => {
   });
 });
 
+describe('cross-tab download history', () => {
+  const row = (id: string, downloadedAt: number) => ({
+    id, downloadedAt, filename: id + '.png', url: 'https://x/' + id, source: '',
+  });
+  function setup() {
+    const channel = {
+      onmessage: null as ((event: unknown) => void) | null,
+      postMessage: vi.fn(),
+      close: vi.fn(),
+    };
+    const store = Object.assign(new MemoryStore(), {
+      get: vi.fn(async (id: string): Promise<DownloadRecord | null> => store.records.find(r => r.id === id) ?? null),
+    });
+    const load = vi.spyOn(store, 'load');
+    const receive = (id?: string, version?: number) => channel.onmessage?.({ data: { type: 'history-changed', id, version } });
+    return { ...createManager({ store, broadcastChannel: () => channel }), store, load, receive, channel };
+  }
+
+  it('notifies after a timed-out write eventually commits', async () => {
+    vi.useFakeTimers();
+    const { manager, store, gm, channel } = setup();
+    const add = store.add.bind(store);
+    vi.spyOn(store, 'add').mockImplementation(async record => {
+      await new Promise(resolve => setTimeout(resolve, 11000));
+      await add(record);
+    });
+    const task = manager.download(makePost(), '1.png');
+    await vi.advanceTimersByTimeAsync(0);
+    gm.calls[0].onload?.();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await task).toBe('downloaded');
+    expect(channel.postMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(channel.postMessage).toHaveBeenCalledWith({ type: 'history-changed', id: '1' });
+    expect(manager.persistenceError).toBe('');
+    expect(manager.has('1')).toBe(true);
+  });
+
+  it('recovers missed adds and clears while keeping consecutive updates incremental', async () => {
+    const { manager, store, load, receive } = setup();
+    let version = 0;
+    Object.assign(store, {
+      getVersion: async () => version,
+      load: async () => ({ records: await load.call(store), version }),
+    });
+    await manager.ready();
+    store.records = [row('1', 1), row('2', 2)];
+    receive('2', version = 2);
+    await tick();
+    expect(manager.has('1')).toBe(true);
+    store.records.push(row('3', 3));
+    receive('3', version = 3);
+    await tick();
+    expect(store.get).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    store.records = [row('4', 4)];
+    receive('4', version = 5);
+    await tick();
+    expect(manager.records.map(r => r.id)).toEqual(['4']);
+    receive('3', 3);
+    await tick();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('checks the version on return without reloading an unchanged database', async () => {
+    const { manager, store, load } = setup();
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    let version = 0;
+    Object.assign(store, {
+      getVersion: async () => version,
+      load: async () => ({ records: await load.call(store), version }),
+    });
+    await manager.ready();
+    page.dispatchEvent(new Event('visibilitychange'));
+    await tick();
+    expect(load).toHaveBeenCalledOnce();
+    store.records = [row('1', 1)];
+    version++;
+    page.dispatchEvent(new Event('pageshow'));
+    await tick();
+    expect(manager.has('1')).toBe(true);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the committed snapshot and actual insert count after a same-ID import conflict', async () => {
+    const { manager, store } = setup();
+    await manager.ready();
+    Object.assign(store, { merge: async () => {
+      store.records = [row('1', 200), row('2', 20)];
+      return { records: [...store.records], added: 1, version: 2 };
+    } });
+    expect(await manager.importHistory(JSON.stringify([row('1', 1), row('2', 20)]))).toBe(1);
+    expect(manager.records).toEqual(store.records);
+  });
+
+  it('broadcasts only the ID after a successful write and never after a failed write', async () => {
+    const { manager, gm, store, channel } = setup();
+    for (const id of ['1', '2']) {
+      store.failAdd = id === '2';
+      const task = manager.download(makePost({ id }), id + '.png');
+      await tick();
+      gm.calls.at(-1)?.onload?.();
+      await task;
+    }
+    expect(channel.postMessage.mock.calls).toEqual([[{ type: 'history-changed', id: '1' }]]);
+  });
+
+  it('applies consecutive keyed updates in order and replaces redownloads without a full read', async () => {
+    const { manager, store, load, receive } = setup();
+    store.records = [row('1', 2)];
+    await manager.ready();
+    store.records.push(row('2', 3), row('3', 1));
+    receive('2');
+    receive('3');
+    await tick();
+    expect(manager.records.map(r => r.id)).toEqual(['2', '1', '3']);
+    store.records[2] = row('3', 4);
+    receive('3');
+    await tick();
+    expect(manager.records.map(r => r.id)).toEqual(['3', '2', '1']);
+    expect(manager.has('3')).toBe(true);
+    expect(store.get).toHaveBeenCalledTimes(3);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('reconciles bulk changes, missing rows and failed reads from the database', async () => {
+    const { manager, store, receive, load } = setup();
+    await manager.ready();
+    store.records = [row('1', 1), row('2', 2)];
+    receive();
+    await tick();
+    expect(manager.records.map(r => r.id)).toEqual(['2', '1']);
+    store.records = [];
+    receive('1');
+    await tick();
+    expect(manager.has('1')).toBe(false);
+    store.failLoad = true;
+    store.get.mockRejectedValueOnce(new Error('read failed'));
+    receive('3');
+    await tick();
+    store.failLoad = false;
+    store.records = [row('3', 3), row('4', 4)];
+    receive('4');
+    await tick();
+    expect(manager.records.map(r => r.id)).toEqual(['4', '3']);
+    expect(load).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not restore an outdated single-record read after a local clear', async () => {
+    const { manager, store, receive } = setup();
+    await manager.ready();
+    let finish!: (record: DownloadRecord) => void;
+    store.get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    receive('1');
+    await tick();
+    await manager.clearHistory();
+    finish(row('1', 1));
+    await tick();
+    expect(manager.records).toEqual([]);
+    expect(manager.has('1')).toBe(false);
+  });
+
+  it('keeps a remote addition received during an import', async () => {
+    const { manager, store, receive } = setup();
+    await manager.ready();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    Object.assign(store, { merge: async (rows: DownloadRecord[]) => {
+      await pending;
+      store.records.push(...rows);
+    } });
+    const task = manager.importHistory(JSON.stringify([row('1', 1)]));
+    store.records.push(row('2', 2));
+    receive('2');
+    await tick();
+    expect(manager.has('2')).toBe(true);
+    finish();
+    await task;
+    expect(manager.records.map(r => r.id)).toEqual(['2', '1']);
+  });
+});
+
 describe('DownloadManager.redownload', () => {
   it('downloads a recorded post again instead of returning skipped', async () => {
     const { manager, store, gm } = createManager();
@@ -1089,6 +1440,108 @@ describe('DownloadManager ugoira conversion', () => {
     fileUrl: 'https://cdn.donmai.us/original/20.zip',
   });
 
+  const playbackUrl = 'https://cdn.donmai.us/sample/20.webm?test=1';
+
+  it('distinguishes ZIP transfer from GIF encoding and clears failed transfer progress', async () => {
+    let seen;
+    const { manager } = createManager({
+      gmXmlHttpRequest: (request) => {
+        request.onprogress?.({ loaded: 1, total: 4 });
+        seen = manager.getDownloadProgress('20');
+        request.onerror?.();
+      },
+    });
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' };
+    await expect(manager.download(ugoira(), '20.zip')).rejects.toThrow('下载失败：网络错误');
+    expect(seen).toMatchObject({ phase: 'downloading', format: 'zip', percent: 25 });
+    expect(manager.getDownloadProgress('20')).toBeUndefined();
+  });
+
+  it('shows GIF progress and clears it when conversion is canceled', async () => {
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const { manager, gm } = createManager({
+      convertUgoira: ({ onProgress, signal }) => new Promise<Blob>((_, reject) => {
+        onProgress?.(42.7);
+        signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
+        started();
+      }),
+    });
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' };
+    const batch = manager.downloadBatch([{ post: ugoira(), filename: '20.zip' }]);
+    await ready;
+    expect(manager.getDownloadProgress('20')).toMatchObject({ phase: 'converting', format: 'gif', percent: 42 });
+    manager.stopBatch();
+    await batch;
+    expect(manager.getDownloadProgress('20')).toBeUndefined();
+    expect(manager.batch).toMatchObject({ canceled: 1, failed: 0 });
+    expect(gm.calls).toHaveLength(0);
+  });
+
+  it('downloads the official WebM directly and records the actual URL', async () => {
+    const convertUgoira = vi.fn();
+    const { manager, gm, xhr } = createManager({ convertUgoira });
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'webm' };
+    const promise = manager.download({ ...ugoira(), playbackUrl }, '20.zip');
+    await tick();
+    expect(xhr.calls).toHaveLength(0);
+    expect(convertUgoira).not.toHaveBeenCalled();
+    expect(gm.calls[0]).toMatchObject({ url: playbackUrl, name: '20.webm' });
+    gm.calls[0].onprogress?.({ loaded: 30, total: 60 });
+    expect(manager.getDownloadProgress('20')).toMatchObject({ phase: 'downloading', format: 'webm', percent: 50 });
+    gm.calls[0].onload?.();
+    await promise;
+    expect(manager.records[0]).toMatchObject({ filename: '20.webm', url: playbackUrl });
+  });
+
+  it('keeps MP4 transfer, conversion, finalization and local saving separate', async () => {
+    const { manager, gm } = createManager({
+      convertUgoira: async ({ onProgress }) => {
+        expect(manager.getDownloadProgress('20')?.phase).toBe('extracting');
+        onProgress?.(50, 2, 4);
+        expect(manager.getDownloadProgress('20')).toMatchObject({
+          phase: 'converting', format: 'mp4', percent: 50, currentFrame: 2, totalFrames: 4,
+        });
+        onProgress?.(100, 4, 4);
+        expect(manager.getDownloadProgress('20')?.phase).toBe('finalizing');
+        return new Blob(['video'], { type: 'video/mp4' });
+      },
+    });
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'mp4' };
+    const task = manager.download(ugoira(), '20.zip');
+    await tick();
+    gm.calls[0].onprogress?.({ loaded: 1, total: 2 });
+    expect(manager.getDownloadProgress('20')).toEqual({ phase: 'saving' });
+    expect(manager.cancelDownload('20')).toBe(false);
+    gm.calls[0].onload?.();
+    await task;
+    expect(manager.getDownloadProgress('20')).toBeUndefined();
+  });
+
+  it('writes the direct WebM to a selected directory', async () => {
+    const directory = new FakeDirectoryHandle('downloads');
+    const { manager, xhr } = createManager({ showDirectoryPicker: async () => directory });
+    await manager.chooseDirectory();
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'webm' };
+    await manager.download({ ...ugoira(), playbackUrl }, '20.zip');
+    expect(xhr.calls[0].url).toBe(playbackUrl);
+    expect(directory.writables.get('20.webm')?.closed).toBe(true);
+  });
+
+  it.each(['', 'https://cdn.donmai.us/a.mp4'])('never saves a non-WebM as WebM: %s', async (url) => {
+    const { manager, gm } = createManager();
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'webm' };
+    await expect(manager.download({ ...ugoira(), playbackUrl: url }, '20.zip')).rejects.toThrow('WebM');
+    expect(gm.calls).toHaveLength(0);
+    expect(manager.has('20')).toBe(false);
+    manager.ugoiraSettings = DEFAULT_UGOIRA_CONVERT_SETTINGS;
+    const retry = manager.retryFailed('20');
+    await tick();
+    expect(gm.calls[0]).toMatchObject({ url: ugoira().fileUrl, name: '20.zip' });
+    gm.calls[0].onload?.();
+    await retry;
+  });
+
   it('leaves the ZIP untouched when the format is zip (the default)', async () => {
     const convertUgoira = vi.fn();
     const { manager, gm } = createManager({ convertUgoira });
@@ -1131,6 +1584,16 @@ describe('DownloadManager ugoira conversion', () => {
     expect(gm.calls[0].name).toBe('1.png');
     gm.calls[0].onload?.();
     await promise;
+  });
+
+  it('recognizes cancellation when saving converted files', async () => {
+    const { manager, gm } = createManager({ convertUgoira: async () => new Blob(['GIF']) });
+    manager.ugoiraSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' };
+    const task = manager.download(ugoira(), '20.zip');
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    gm.calls[0].onerror?.({ error: 'not_succeeded', details: { message: 'Download cancelled' } });
+    await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    expect(manager.failures.size).toBe(0);
   });
 
   it('records a conversion failure for retry', async () => {

@@ -1,7 +1,8 @@
 import { fetchJson } from '../utils/fetch';
+import { waitWithSignal } from '../utils/abort';
 
-/** 动图（ugoira）转换格式。zip 表示不转换，直接下载原始 ZIP。 */
-export const UGOIRA_CONVERT_FORMATS = ['zip', 'gif', 'mp4'] as const;
+/** 动图（ugoira）下载格式。ZIP 和 WebM 直接下载，MP4 和 GIF 本地转换。 */
+export const UGOIRA_CONVERT_FORMATS = ['zip', 'webm', 'mp4', 'gif'] as const;
 export type UgoiraConvertFormat = (typeof UGOIRA_CONVERT_FORMATS)[number];
 
 /** 转换设置，默认值与 Pixiv Downloader 一致。 */
@@ -108,19 +109,29 @@ export function parseUgoiraFrameMeta(data: unknown): UgoiraFrameMeta | null {
 export async function fetchUgoiraFrameMeta(
   origin: string,
   postId: string,
+  signal?: AbortSignal,
 ): Promise<UgoiraFrameMeta> {
+  signal?.throwIfAborted();
   const url = new URL(
     `/posts/${encodeURIComponent(postId)}.json`,
     origin || 'https://danbooru.donmai.us',
   );
   url.searchParams.set('only', 'media_metadata');
   let data: unknown;
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timeout = setTimeout(() => controller.abort(new Error('动图帧信息请求超时。')), 15000);
   try {
-    data = await fetchJson<unknown>(url.toString(), {}, `posts/${postId}.json`);
+    data = await waitWithSignal(fetchJson<unknown>(url.toString(), { signal: controller.signal }, `posts/${postId}.json`), controller.signal);
   } catch (error) {
+    signal?.throwIfAborted();
     throw new Error(
       `无法读取动图帧信息：${error instanceof Error ? error.message : String(error)}`,
     );
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', cancel);
   }
   const meta = parseUgoiraFrameMeta(data);
   if (!meta) throw new Error('该动图缺少帧延迟信息，无法转换。');
@@ -138,23 +149,23 @@ const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
 
-async function inflateRawBytes(data: Uint8Array): Promise<Uint8Array> {
+async function inflateRawBytes(data: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
   const stream = new Blob([data as unknown as BlobPart])
     .stream()
-    .pipeThrough(new DecompressionStream('deflate-raw'));
+    .pipeThrough(new DecompressionStream('deflate-raw'), { signal });
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 /** 读取 ZIP 的全部文件条目，并按本地文件头顺序（即帧顺序）返回。 */
-export async function readUgoiraZipEntries(blob: Blob): Promise<UgoiraZipEntry[]> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+export async function readUgoiraZipEntries(blob: Blob, signal?: AbortSignal): Promise<UgoiraZipEntry[]> {
+  signal?.throwIfAborted();
+  const bytes = new Uint8Array(await waitWithSignal(blob.arrayBuffer(), signal));
+  signal?.throwIfAborted();
+  let lastYield = performance.now();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
-  for (
-    let index = bytes.byteLength - 22;
-    index >= Math.max(0, bytes.byteLength - 22 - 0xffff);
-    index -= 1
-  ) {
+  const searchStart = Math.max(0, bytes.byteLength - 22 - 0xffff);
+  for (let index = bytes.byteLength - 22; index >= searchStart; index -= 1) {
     if (view.getUint32(index, true) === EOCD_SIGNATURE) {
       eocd = index;
       break;
@@ -172,6 +183,11 @@ export async function readUgoiraZipEntries(blob: Blob): Promise<UgoiraZipEntry[]
   }> = [];
   let cursor = centralOffset;
   for (let index = 0; index < total; index += 1) {
+    if (signal && index % 128 === 0 && performance.now() - lastYield >= 16) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+      lastYield = performance.now();
+    }
     if (cursor + 46 > bytes.byteLength || view.getUint32(cursor, true) !== CENTRAL_SIGNATURE) {
       throw new Error('无法读取动图 ZIP：目录记录无效。');
     }
@@ -188,7 +204,12 @@ export async function readUgoiraZipEntries(blob: Blob): Promise<UgoiraZipEntry[]
   records.sort((a, b) => a.localOffset - b.localOffset);
   const entries: UgoiraZipEntry[] = [];
   for (const record of records) {
-    if (record.name.endsWith('/')) continue;
+    if (signal && performance.now() - lastYield >= 16) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+      lastYield = performance.now();
+    }
+    if (!/\.(?:jpe?g|png)$/i.test(record.name) && record.name !== 'animation.json') continue;
     const local = record.localOffset;
     if (local + 30 > bytes.byteLength || view.getUint32(local, true) !== LOCAL_SIGNATURE) {
       throw new Error('无法读取动图 ZIP：本地文件头无效。');
@@ -196,12 +217,16 @@ export async function readUgoiraZipEntries(blob: Blob): Promise<UgoiraZipEntry[]
     const localNameLength = view.getUint16(local + 26, true);
     const localExtraLength = view.getUint16(local + 28, true);
     const start = local + 30 + localNameLength + localExtraLength;
+    if (start + record.compressedSize > centralOffset) {
+      throw new Error('无法读取动图 ZIP：本地文件头无效。');
+    }
     const compressed = bytes.subarray(start, start + record.compressedSize);
     let data: Uint8Array;
     if (record.method === 0) {
       data = compressed.slice();
     } else if (record.method === 8) {
-      data = await inflateRawBytes(compressed);
+      data = await inflateRawBytes(compressed, signal);
+      signal?.throwIfAborted();
     } else {
       throw new Error(`无法读取动图 ZIP：不支持的压缩方式 ${record.method}。`);
     }
@@ -210,16 +235,92 @@ export async function readUgoiraZipEntries(blob: Blob): Promise<UgoiraZipEntry[]
   return entries;
 }
 
-/** 把 ugoira 的 ZIP 原文件解码成按帧顺序排列的图片 Blob。 */
-export async function readUgoiraFrames(zipBlob: Blob, meta: UgoiraFrameMeta): Promise<Blob[]> {
-  const entries = await readUgoiraZipEntries(zipBlob);
-  if (entries.length !== meta.delays.length) {
+/** 兼容 Danbooru、gallery-dl、PixivUtil2 和 PixivToolkit 的帧清单。 */
+function manifestFrames(entry: UgoiraZipEntry) {
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(entry.data));
+    const list: unknown = Array.isArray(raw) ? raw : raw?.frames ?? raw?.ugokuIllustData?.frames;
+    if (!Array.isArray(list) || !list.length) return null;
+    const frames: { file: string; delay: number }[] = [];
+    for (const frame of list) {
+      if (typeof frame?.file !== 'string' || !Number.isFinite(frame.delay) || frame.delay <= 0)
+        return null;
+      frames.push({ file: frame.file, delay: frame.delay });
+    }
+    return frames;
+  } catch {
+    return null;
+  }
+}
+
+function checkFrameCount(actual: number, expected: number) {
+  if (actual !== expected) {
     throw new Error(
-      `动图帧数量不一致：ZIP 中有 ${entries.length} 帧，帧信息有 ${meta.delays.length} 帧。`,
+      `动图帧数量不一致：ZIP 中有 ${actual} 帧，帧信息有 ${expected} 帧。`,
     );
   }
-  return entries.map(
-    (entry) =>
-      new Blob([entry.data as unknown as BlobPart], { type: meta.mimeType || 'image/jpeg' }),
-  );
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/** 按文件头偏移关联帧，缺少有效偏移时按清单文件名或 ZIP 中的物理顺序读取。 */
+export async function readUgoiraAnimation(zipBlob: Blob, meta: UgoiraFrameMeta | null, metadataError?: unknown, signal?: AbortSignal) {
+  const entries = await readUgoiraZipEntries(zipBlob, signal);
+  signal?.throwIfAborted();
+  const images = entries.filter((entry) => entry.name !== 'animation.json');
+  if (meta) checkFrameCount(images.length, meta.delays.length);
+  let delays = meta?.delays;
+  let ordered = images;
+  const offsets = meta?.offsets ?? [];
+  const byOffset = new Map(images.map((entry) => [entry.offset, entry]));
+  const validOffsets =
+    offsets.length > 0 &&
+    offsets.length === images.length &&
+    new Set(offsets).size === images.length &&
+    offsets.every((offset) => byOffset.has(offset));
+  if (validOffsets) {
+    ordered = offsets.map((offset) => byOffset.get(offset)!);
+  } else {
+    const json = entries.find((entry) => entry.name === 'animation.json');
+    const manifest = json && manifestFrames(json);
+    if (manifest) {
+      checkFrameCount(images.length, manifest.length);
+      const byName = new Map(images.map((entry) => [entry.name, entry]));
+      ordered = manifest.map(({ file }) => {
+        const entry = byName.get(file);
+        if (!entry) throw new Error('动图帧清单与 ZIP 中的图片不匹配。');
+        byName.delete(file);
+        return entry;
+      });
+      delays = manifest.map(({ delay }) => delay);
+    }
+  }
+  if (!delays?.length) throw metadataError ?? new Error('该动图缺少帧延迟信息，无法转换。');
+  // 同一动图常有重复帧。长度仅用于筛选候选，逐字节相同才共享不可变 Blob。
+  const seen = new Map<number, { bytes: Uint8Array; blob: Blob }>();
+  const frames: Blob[] = [];
+  let lastYield = performance.now();
+  for (const { name, data } of ordered) {
+    if (signal && performance.now() - lastYield >= 16) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+      lastYield = performance.now();
+    }
+    const type = /\.png$/i.test(name) ? 'image/png' : 'image/jpeg';
+    const previous = seen.get(data.length);
+    if (previous?.blob.type === type && sameBytes(previous.bytes, data)) {
+      frames.push(previous.blob);
+      continue;
+    }
+    const blob = new Blob([data as unknown as BlobPart], { type });
+    seen.set(data.length, { bytes: data, blob });
+    frames.push(blob);
+  }
+  return { frames, delays };
 }

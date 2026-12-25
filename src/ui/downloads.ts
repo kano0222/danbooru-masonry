@@ -7,6 +7,8 @@ import { escapeHtml } from '../utils/escape';
 import { icons } from './icons';
 import { attributeMarkup, textMarkup, localizeText, localizeAttribute, getLanguage, t } from './i18n';
 import { refreshDownloadButtons } from './downloadButtons';
+import { bindDownloadToolbar } from './downloadToolbar';
+import { bindDownloadTasks } from './downloadTasks';
 import { renderUgoiraSettings } from './ugoiraSettings';
 
 export const selectedDownloadIds = new Set<string>();
@@ -24,10 +26,15 @@ export function renderDownloadPanel(state?: AppState): string {
     <div class="dmh-download-tabs" role="tablist" ${attributeMarkup('aria-label', '下载管理功能')}>
       <button class="dmh-download-tab" id="dmh-download-tab-manager" type="button" role="tab" aria-selected="true" aria-controls="dmh-download-pane-manager" data-download-tab="manager" tabindex="0">${textMarkup('下载管理')}</button>
       <button class="dmh-download-tab" id="dmh-download-tab-history" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-history" data-download-tab="history" tabindex="-1">${textMarkup('下载记录')}</button>
-      <button class="dmh-download-tab" id="dmh-download-tab-ugoira" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-ugoira" data-download-tab="ugoira" tabindex="-1">${textMarkup('动图转换')}</button>
+      <button class="dmh-download-tab" id="dmh-download-tab-ugoira" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-ugoira" data-download-tab="ugoira" tabindex="-1">${textMarkup('动图下载')}</button>
     </div>
     <div class="dmh-settings-editor-content dmh-download-content">
       <section class="dmh-download-pane" id="dmh-download-pane-manager" role="tabpanel" aria-labelledby="dmh-download-tab-manager" data-download-pane="manager" tabindex="0">
+        <section class="dmh-settings-group" id="dmh-download-tasks" aria-labelledby="dmh-download-tasks-title" hidden>
+          <h3 class="dmh-settings-group-title" id="dmh-download-tasks-title">${textMarkup('下载任务')} <small id="dmh-download-task-count"></small></h3>
+          <ul id="dmh-download-task-list"></ul>
+          <button class="dmh-template-reset" id="dmh-download-tasks-more" type="button">${textMarkup('显示更多')}</button>
+        </section>
         <section class="dmh-settings-group" aria-labelledby="dmh-destination-title">
           <h3 class="dmh-settings-group-title" id="dmh-destination-title">${textMarkup('保存位置')}</h3>
           <p class="dmh-setting-help">${textMarkup('默认保存到浏览器下载目录，也可选择本地文件夹。')}</p>
@@ -87,7 +94,7 @@ export function renderDownloadPanel(state?: AppState): string {
       </section>
       <section class="dmh-download-pane" id="dmh-download-pane-ugoira" role="tabpanel" aria-labelledby="dmh-download-tab-ugoira" data-download-pane="ugoira" tabindex="0" hidden>
         <section class="dmh-settings-group" id="dmh-download-ugoira" aria-labelledby="dmh-download-ugoira-title">
-          <h3 class="dmh-settings-group-title" id="dmh-download-ugoira-title">${textMarkup('动图转换')}</h3>
+          <h3 class="dmh-settings-group-title" id="dmh-download-ugoira-title">${textMarkup('动图下载')}</h3>
           ${state ? `<div class="dmh-ugoira-settings">${renderUgoiraSettings(state.ugoiraConvert)}</div>` : ''}
         </section>
       </section>
@@ -121,6 +128,8 @@ export function bindDownloadPanel(state: AppState): void {
   const dialog = get<HTMLDialogElement>('dmh-download-manager');
   const opener = get<HTMLButtonElement>('dmh-download-manager-open');
   if (!dialog || !opener) return;
+  const updateToolbar = bindDownloadToolbar(opener, dialog);
+  const tasks = bindDownloadTasks(id => state.adapter.getPostUrl(id));
   type DownloadTab = 'manager' | 'history' | 'ugoira';
   let activeTab: DownloadTab = 'manager';
   const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -134,6 +143,7 @@ export function bindDownloadPanel(state: AppState): void {
       if (selected && focus) tab.focus();
     }
     for (const pane of panes) pane.hidden = pane.dataset.downloadPane !== activeTab;
+    if (dialog.open && name === 'manager') tasks?.render();
   };
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => {
@@ -155,6 +165,7 @@ export function bindDownloadPanel(state: AppState): void {
   selectTab(activeTab);
   let historyLimit = 50;
   const error = (cause: unknown) => {
+    if (cause instanceof Error && cause.name === 'AbortError') return;
     const message = cause instanceof Error ? cause.message : String(cause);
     const output = get('dmh-download-error');
     if (output) output.textContent = t(message);
@@ -233,6 +244,7 @@ export function bindDownloadPanel(state: AppState): void {
   const render = () => {
     updateFailureBadge();
     if (!dialog.open) return;
+    if (activeTab === 'manager') tasks?.render();
     renderFailures();
     if (countedPosts !== state.posts || countedLength !== state.posts.length) {
       countedPosts = state.posts;
@@ -257,7 +269,7 @@ export function bindDownloadPanel(state: AppState): void {
     }
     const batch = downloads.batch;
     const status = get('dmh-batch-status');
-    const processed = batch.completed + batch.skipped + batch.failed + batch.ignored + batch.canceled;
+    const processed = downloads.batchProcessed;
     if (status) {
       const ignored = batch.ignored ? ` · ${t('忽略')} ${batch.ignored}` : '';
       const canceled = batch.canceled ? ` · ${t('已取消')} ${batch.canceled}` : '';
@@ -281,6 +293,11 @@ export function bindDownloadPanel(state: AppState): void {
     if (more) more.hidden = records.length <= historyLimit;
   };
   opener.addEventListener('click', () => {
+    if (downloads.batch.running || downloads.getDownloadTasks(0).active.length) {
+      selectTab('manager');
+      const content = dialog.querySelector('.dmh-download-content');
+      if (content) content.scrollTop = 0;
+    }
     dialog.showModal();
     countedPosts = undefined;
     historyDirty = true;
@@ -288,6 +305,7 @@ export function bindDownloadPanel(state: AppState): void {
   });
   get('dmh-download-manager-close')?.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
+    tasks?.clear();
     countedPosts = undefined;
     opener.focus();
   });
@@ -382,8 +400,13 @@ export function bindDownloadPanel(state: AppState): void {
   });
   let scheduledRender = 0;
   downloads.subscribe(change => {
+    updateToolbar?.();
     // 卡片和查看器的状态同步不依赖管理弹窗，也不等待下一帧。
     if (change) refreshDownloadButtons('postId' in change ? change.postId : undefined);
+    if (change && 'progressOnly' in change && change.progressOnly) {
+      if (dialog.open && activeTab === 'manager') tasks?.updateProgress(change.postId);
+      return;
+    }
     if (change?.history) historyDirty = true;
     failuresDirty = true;
     updateFailureBadge();

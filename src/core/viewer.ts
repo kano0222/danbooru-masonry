@@ -296,7 +296,6 @@ export function downloadPost(
   if (!post || !isHttpUrl(post.fileUrl || post.viewerUrl)) return;
   if (downloads.isDownloading(post.id)) return;
   const alreadyDownloaded = downloads.has(post.id);
-  if (alreadyDownloaded && !window.confirm(t('该图片已下载，是否重新下载？'))) return;
   const name = buildDownloadFilename(post, filenameTemplates);
   const task = alreadyDownloaded
     ? downloads.redownload(post, name)

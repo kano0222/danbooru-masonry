@@ -1,0 +1,61 @@
+diff --git a/src/LZWEncoder.js b/src/LZWEncoder.js
+--- a/src/LZWEncoder.js
++++ b/src/LZWEncoder.js
+@@ -37,3 +37,3 @@
+   var cur_accum, cur_bits = 0;
+-  var a_count;
++  var a_count, n_bits, remaining, curPixel;
+   var free_ent = 0; // first unused entry
+@@ -79,3 +79,3 @@
+ 
+-  function compress(init_bits, outs) {
++  async function compress(init_bits, outs, checkpoint) {
+     var fcode, c, i, ent, disp, hsize_reg, hshift;
+@@ -107,2 +107,3 @@
+     outer_loop: while ((c = nextPixel()) != EOF) {
++      if ((curPixel & 16383) === 0) await checkpoint();
+       fcode = (c << BITS) + ent;
+@@ -138,3 +139,3 @@
+ 
+-  function encode(outs) {
++  async function encode(outs, checkpoint) {
+     outs.writeByte(initCodeSize); // write "initial code size" byte
+@@ -142,3 +143,3 @@
+     curPixel = 0;
+-    compress(initCodeSize + 1, outs); // compress and write the pixel data
++    await compress(initCodeSize + 1, outs, checkpoint); // compress and write the pixel data
+     outs.writeByte(0); // write block terminator
+diff --git a/src/TypedNeuQuant.js b/src/TypedNeuQuant.js
+--- a/src/TypedNeuQuant.js
++++ b/src/TypedNeuQuant.js
+@@ -76,2 +76,4 @@
+ function NeuQuant(pixels, samplefac) {
++  // Avoid resolving globals inside the hot loop in userscript sandboxes.
++  var abs = Math.abs, min = Math.min;
+   var network; // int[netsize][4]
+@@ -138,2 +140,2 @@
+-    var lo = Math.abs(i - radius);
+-    var hi = Math.min(i + radius, netsize);
++    var lo = abs(i - radius);
++    var hi = min(i + radius, netsize);
+@@ -187,2 +189,2 @@
+-      dist = Math.abs(n[0] - b) + Math.abs(n[1] - g) + Math.abs(n[2] - r);
++      dist = abs(n[0] - b) + abs(n[1] - g) + abs(n[2] - r);
+       if (dist < bestd) {
+@@ -314,3 +316,3 @@
+   */
+-  function learn() {
++  async function learn(checkpoint) {
+     var i;
+@@ -349,2 +351,3 @@
+     while (i < samplepixels) {
++      if ((i & 511) === 0) await checkpoint();
+       b = (pixels[pix] & 0xff) << netbiasshift;
+@@ -384,5 +387,5 @@
+   */
+-  function buildColormap() {
++  async function buildColormap(checkpoint) {
+     init();
+-    learn();
++    await learn(checkpoint);
+     unbiasnet();

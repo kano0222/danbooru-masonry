@@ -1,4 +1,12 @@
 export const icons = {
+  downloadManager: `<svg class="dmh-manager-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3v11m-4-4 4 4 4-4M5 9l-3 8v3a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-3l-3-8"/>
+    <path d="M2 17h6l1.5 1.5h5L16 17h6"/>
+  </svg>`,
+  downloadManagerRing: `<svg class="dmh-manager-ring" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <circle cx="16" cy="16" r="14" opacity=".22"/>
+    <circle class="dmh-progress-arc" cx="16" cy="16" r="14" pathLength="100" stroke-linecap="round"/>
+  </svg>`,
   dragHandle:
     '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5" r="1.7"/><circle cx="15" cy="5" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="19" r="1.7"/><circle cx="15" cy="19" r="1.7"/></svg>',
   language:
@@ -28,6 +36,12 @@ export const icons = {
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-hidden="true"><path d="M15.5,14L20.5,19L19,20.5L14,15.5V14.71L13.73,14.43C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.43,13.73L14.71,14H15.5M9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14M12,10H10V12H9V10H7V9H9V7H10V9H12V10Z"></path></svg>',
   info:
     '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z" /></svg>',
+  downloadProgress: `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="16" cy="16" r="14" opacity=".23"/>
+    <circle class="dmh-progress-arc" cx="16" cy="16" r="14" pathLength="100"/>
+    <path class="dmh-progress-arrow" d="M16 8v13m-5-5 5 5 5-5M10 24h12"/>
+    <path class="dmh-progress-convert" d="M9 15a7 7 0 0 1 12-4l2 2m0-5v5h-5m5 4a7 7 0 0 1-12 4l-2-2m0 5v-5h5"/>
+  </svg>`,
   downloaded:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 11 4 4L19 5"/><path d="M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg>',
   downloadFailed:

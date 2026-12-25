@@ -95,5 +95,6 @@ describe('image list layouts', () => {
     expect(visible).toContain(10);
     expect(visible).not.toContain(1);
     expect(visible).not.toContain(30);
+    expect(getVisibleCardIndices(positions, 2000, 500, 27)).toEqual([...visible, 26, 27, 28]);
   });
 });

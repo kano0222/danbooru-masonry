@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Post } from '../adapters/types';
 import type { AppState } from './state';
+import { resetSearch } from './search';
 import {
   AUTO_VIRTUAL_THRESHOLD,
+  CARD_GAP,
   calculateLayout,
   invalidateLayout,
   isVirtualized,
@@ -92,6 +94,34 @@ function writeCount(card: CardStub): number {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('automatic large-list virtualization', () => {
+  it.each(['masonry', 'grid', 'justified'] as const)('matches a full scan after appends and resizing in %s', mode => {
+    const state = stateWith([], mode);
+    const grid = gridStub(1073);
+    installDom(grid);
+    let mounted: number[] = [];
+    state.renderLayoutCards = indices => { mounted = indices; };
+    for (const count of [211, 256, 257, 1025, 2049]) {
+      while (state.posts.length < count) {
+        const i = state.posts.length;
+        state.posts.push(post(110 + i % 157, 50 + (i * 37) % 700));
+      }
+      if (count === 2049) grid.clientWidth = 733;
+      const positions = calculateLayout(state.posts, grid.clientWidth, state.cardWidth, mode);
+      for (const index of [0, 63, 64, 128, count - 1]) {
+        const item = positions[index];
+        const focus = count - 1 - index;
+        grid.querySelector = () => cardStub(focus);
+        for (const top of [item.top - 1600, item.top + item.height + 800, item.top + item.height + 801]) {
+          grid.getBoundingClientRect = () => ({ top: -top });
+          layoutMasonry(state);
+          expect(mounted).toEqual(positions.flatMap((p, i) =>
+            Math.abs(i - focus) <= 1 || (p.top + p.height >= top - 800 && p.top <= top + 1600) ? [i] : [],
+          ));
+        }
+      }
+    }
+  });
+
   it('stays off at the threshold and applies to every layout above it', () => {
     const thresholdPosts = Array.from({ length: 200 }, () => post());
     for (const layout of ['masonry', 'grid', 'justified'] as const) {
@@ -191,6 +221,69 @@ describe('automatic large-list virtualization', () => {
 });
 
 describe('layout snapshots', () => {
+  it('discards the old snapshot even if the next search never renders', () => {
+    const old = Array.from({ length: 201 }, () => post());
+    const state = stateWith(old);
+    state.postPages = new Map();
+    const grid = gridStub(836);
+    installDom(grid);
+    layoutMasonry(state);
+    resetSearch(state, 'empty');
+    expect(grid.style.height).toBe('0px');
+    // 同一数组被复用时也必须重新计算。
+    state.posts = old;
+    old[0].height = 400;
+    grid.cards.push(cardStub(0));
+    layoutMasonry(state);
+    expect(grid.cards[0].style.height).toBe('400px');
+  });
+
+  it('does not read old image dimensions when appending to a column layout', () => {
+    const first = post();
+    const readWidth = vi.fn(() => 200);
+    Object.defineProperty(first, 'width', { get: readWidth });
+    const state = stateWith([first]);
+    installDom(gridStub(824));
+    layoutMasonry(state);
+    expect(readWidth).toHaveBeenCalled();
+    readWidth.mockClear();
+    state.posts.push(post(300, 400));
+    layoutMasonry(state);
+    expect(readWidth).not.toHaveBeenCalled();
+  });
+
+  it.each(['masonry', 'grid'] as const)('matches full %s layout across batches and cache resets', mode => {
+    const state = stateWith([], mode);
+    const grid = gridStub(919);
+    installDom(grid);
+    const check = () => {
+      layoutMasonry(state);
+      const positions = calculateLayout(state.posts, grid.clientWidth, state.cardWidth, state.listLayout);
+      const bottom = positions.reduce((height, p) => Math.max(height, p.top + p.height + CARD_GAP), 0);
+      expect(grid.style.height).toBe(`${bottom}px`);
+      positions.forEach((p, index) => {
+        expect(grid.cards[index].style).toEqual({
+          left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, height: `${p.height}px`,
+        });
+      });
+    };
+    for (let i = 0; i < 35; i++) {
+      grid.cards.push(cardStub(i));
+      state.posts.push(post(100 + i, 50 + (i * 37) % 350));
+      if (i % 7 === 6) check();
+    }
+    grid.clientWidth = 647;
+    check();
+    state.posts = state.posts.slice().reverse();
+    check();
+    state.posts.length = 10;
+    grid.cards.length = 10;
+    check();
+    state.posts[0].height = 100;
+    invalidateLayout(state);
+    check();
+  });
+
   it('styles only appended cards for masonry and skips unchanged snapshots', () => {
     const posts = [post(), post(), post()];
     const state = stateWith(posts);

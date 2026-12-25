@@ -34,6 +34,26 @@ function config(...sources: string[]) {
 }
 
 describe('Danbooru blacklist', () => {
+  it('reuses uploader lookups including missing IDs only within one post match', () => {
+    let reads = 0;
+    let id: number | null = null;
+    const item = post({ raw: { get uploader_id() { reads++; return id; } } });
+    const rules = config('uploaderid:1', 'uploaderid:2', 'uploaderid:3 solo');
+    expect(isPostBlacklisted(item, rules)).toBe(false);
+    expect(reads).toBe(1);
+    id = 3;
+    expect(isPostBlacklisted(item, rules)).toBe(true);
+    expect(reads).toBe(2);
+  });
+
+  it('keeps indexed literal matches equivalent to single-rule matching', () => {
+    const item = post({ tags: ['Cat_Girl', 'a.b', '夏', 'Ä', 'K'] });
+    for (const rule of ['cat_girl', '-CAT_GIRL', 'a.b', 'axb', '夏', 'ä', 'k', 'cat* -dog', '-dog a.b']) {
+      expect(isPostBlacklisted(item, config('missing1', 'missing2', 'missing3', rule)))
+        .toBe(isPostBlacklisted(item, config(rule)));
+    }
+  });
+
   it('uses AND within a rule and OR between rules', () => {
     expect(isPostBlacklisted(post(), config('cat* -1boy', 'dog rating:g'))).toBe(true);
     expect(isPostBlacklisted(post(), config('cat* 1boy', 'dog rating:g'))).toBe(false);
