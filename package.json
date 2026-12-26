@@ -31,6 +31,7 @@
   },
   "packageManager": "pnpm@9.15.9",
   "dependencies": {
+    "fflate": "0.8.2",
     "gif.js": "^0.2.0",
     "mp4-muxer": "^5.1.5"
   },
