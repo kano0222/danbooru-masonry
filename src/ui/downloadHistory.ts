@@ -50,7 +50,7 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
   let deferred = false;
   const queryText = () => search?.value.trim().toLowerCase() ?? '';
   const includes = (r: DownloadRecord, query: string) => !query ||
-    `${r.id} ${r.filename}`.toLowerCase().includes(query);
+    `${r.id} ${r.filename} ${r.archive || ''}`.toLowerCase().includes(query);
   function discard() {
     matches = undefined;
     snapshot = undefined;
@@ -89,7 +89,7 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
         continue;
       }
       if (!record && matches[index++]?.id !== item.id) reordered = true;
-      if (!found || previous.filename !== item.filename || previous.downloadedAt !== item.downloadedAt ||
+      if (!found || previous.archive !== item.archive || previous.filename !== item.filename || previous.downloadedAt !== item.downloadedAt ||
           previous.url !== item.url || previous.source !== item.source) changed.add(item.id);
       else changed.delete(item.id);
     }
@@ -125,7 +125,7 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
     if (prev) prev.disabled = page === 1;
     for (const button of [next, last]) if (button) button.disabled = page === pages;
     list.innerHTML = length ? matches.slice(start, end).map(record =>
-      `<li><a data-dmh-open-post="${escapeHtml(record.id)}" target="_blank" rel="noopener noreferrer" href="${escapeHtml(postUrl(record.id))}">#${escapeHtml(record.id)}</a><span>${escapeHtml(record.filename)}</span><time>${escapeHtml(new Date(record.downloadedAt).toLocaleString())}</time></li>`
+      `<li><a data-dmh-open-post="${escapeHtml(record.id)}" target="_blank" rel="noopener noreferrer" href="${escapeHtml(postUrl(record.id))}">#${escapeHtml(record.id)}</a><span>${escapeHtml(record.filename)}${record.archive ? `<small> · ZIP · ${escapeHtml(record.archive)}</small>` : ''}</span><time>${escapeHtml(new Date(record.downloadedAt).toLocaleString())}</time></li>`
     ).join('') : `<li class="dmh-history-empty">${textMarkup(downloads.records.length ? '没有匹配的下载记录' : '暂无下载记录')}</li>`;
     if (resetScroll) list.scrollTop = 0;
     if (focusedId) {
