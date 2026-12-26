@@ -87,7 +87,17 @@ The screenshot shows an example configuration; defaults are listed above.
 
 <img src="docs/images/settings-panel.png" alt="Settings panel with two grouped columns" width="720">
 
+### Download Settings
+
+Open **Download manager** from the toolbar and select **Download settings** to choose a folder or restore the browser’s default location. You can also click **Change** next to the destination in **Download tasks**. The destination is locked during individual and batch downloads.
+
+If the browser blocks the Downloads folder, try a dedicated subfolder inside it. Opening settings only checks permission. Click **Grant write access** if prompted. Canceling the picker keeps the previous location. If the browser cannot remember the folder, check the destination after refreshing. You can use the browser download folder when folder selection is unavailable.
+
+Choose the Ugoira format on the same tab. ZIP and WebM download directly. Select MP4 to adjust the bitrate or GIF to adjust the quality.
+
 ### Download Filenames
+
+Open **Download filename templates** from **Download manager → Download settings** or the general settings. Select a source field and click a placeholder to insert it at the cursor or replace selected text. **Reset** restores one source, while **Reset all** restores all defaults. Click **Save** or press Ctrl / ⌘ + Enter to apply changes. Canceling or closing discards the draft.
 
 Download filename templates support the following placeholders:
 
