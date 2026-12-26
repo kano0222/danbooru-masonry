@@ -230,7 +230,11 @@ function abortError(signal?: AbortSignal): Error {
   return isCanceledError(reason) ? (reason as Error) : createCanceledError();
 }
 
+export const DIRECTORY_RESTORE_ERROR = '无法恢复下载文件夹。请重新选择文件夹或使用浏览器下载目录。';
+export class DirectoryAccessError extends Error {}
+
 type DownloadChange =
+  | { directoryPermission: 'granted' | 'denied' | 'unknown' }
   | { postId: string; history?: boolean; progressOnly?: boolean; queue?: true }
   | { history: true }
   | { queue: true }
@@ -377,6 +381,8 @@ class IndexedDbDownloadStore implements DownloadHistoryStore {
   }
 
   async loadDirectoryHandle(): Promise<FsaDirectoryHandle | null> {
+    // 没有 IndexedDB API 的环境只支持会话内选择目录，历史模块单独提示不可持久化。
+    if (typeof indexedDB === 'undefined') return null;
     const db = await this.open();
     return new Promise<FsaDirectoryHandle | null>((resolve, reject) => {
       const tx = db.transaction(META_STORE, 'readonly');
@@ -425,6 +431,7 @@ export class DownloadManager {
   directoryName = '';
   /** 目录写入与下载历史分开提示，避免后续历史保存覆盖目录错误。 */
   directorySaveFailed = false;
+  directoryRestoreFailed = false;
   private directoryChanged = false;
   /** 历史或目录句柄持久化失败时的可展示错误；非空表示当前没有持久化保障。 */
   persistenceError = '';
@@ -707,21 +714,20 @@ export class DownloadManager {
     if (this.directoryChanged) return;
     try {
       const handle = await withTimeout(this.getStore().loadDirectoryHandle(), HISTORY_TIMEOUT_MS, RESTORE_TIMEOUT);
-      if (handle && !this.directoryChanged) {
-        if (typeof handle.getFileHandle !== 'function' || !handle.name) {
-          throw new Error('选择下载文件夹失败：目录句柄无效。');
-        }
-        this.directoryHandle = handle;
-        this.directoryName = handle.name || '';
-        this.notify();
+      if (this.directoryChanged) return;
+      if (handle && (typeof handle.getFileHandle !== 'function' || !handle.name)) {
+        throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
       }
+      if (!handle && !this.directoryRestoreFailed) return;
+      this.directoryRestoreFailed = false;
+      this.directoryHandle = handle;
+      this.directoryName = handle?.name ?? '';
+      this.notify();
     } catch (error) {
+      if (this.directoryChanged) return;
+      this.directoryRestoreFailed = true;
+      this.notify();
       if (error instanceof DownloadTimeoutError) throw error;
-      if (!this.persistenceError) {
-        this.persistenceAvailable = false;
-        this.persistenceError = describePersistenceError(error);
-        this.notify();
-      }
     }
   }
 
@@ -786,6 +792,8 @@ export class DownloadManager {
 
   /** 串行执行批量下载。单项失败继续执行，不中断整个队列。 */
   async downloadBatch(items: DownloadBatchItem[]): Promise<void> {
+    if (this.directoryRestoreFailed) await this.ready();
+    if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
     if (this.batch.running) throw new Error('已有一个批量下载任务正在进行。');
     this.batchItemStates.clear();
     for (const item of items) {
@@ -916,6 +924,7 @@ export class DownloadManager {
 
   private async setDirectory(handle: FsaDirectoryHandle | null): Promise<void> {
     this.directoryChanged = true;
+    this.directoryRestoreFailed = false;
     this.directoryHandle = handle;
     this.directoryName = handle?.name ?? '';
     this.directorySaveFailed = false;
@@ -1018,6 +1027,7 @@ export class DownloadManager {
         if (this.removeFailure(id, 'completed')) this.notify({ postId: id });
         return 'skipped';
       }
+      if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
       const webm = post.isUgoira && ugoiraSettings.format === 'webm';
       const url = webm ? post.playbackUrl : getDownloadUrl(post);
       if (webm && (!url || !isHttpUrl(url) || !/\.webm$/i.test(new URL(url).pathname))) {
@@ -1292,17 +1302,8 @@ export class DownloadManager {
   }
 
   private async requireDirectoryHandle(): Promise<FsaDirectoryHandle> {
-    if (!this.directoryHandle && !this.directoryChanged) {
-      try {
-        const handle = await this.getStore().loadDirectoryHandle();
-        if (handle && !this.directoryChanged) {
-          this.directoryHandle = handle;
-          this.directoryName = handle.name || '';
-        }
-      } catch (error) {
-        this.handlePersistenceError(error);
-      }
-    }
+    if (!this.directoryHandle && !this.directoryChanged) await this.ready();
+    if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
     if (!this.directoryHandle) {
       throw new Error('尚未选择下载文件夹，请先选择本地文件夹。');
     }
@@ -1323,22 +1324,31 @@ export class DownloadManager {
       }
     }
     signal?.throwIfAborted();
-    if (state === 'granted') return;
+    const report = (directoryPermission: 'granted' | 'denied' | 'unknown') => {
+      if (handle === this.directoryHandle) this.notify({ directoryPermission });
+    };
+    if (state === 'granted') {
+      if (handle.queryPermission) report('granted');
+      return;
+    }
     if (handle.requestPermission) {
       try {
         state = await withTimeout(waitWithSignal(handle.requestPermission(descriptor), signal));
       } catch (error) {
         signal?.throwIfAborted();
         if (isAbortError(error)) throw error;
-        throw new Error(`未能获得文件夹写入权限：${errorMessage(error)}`);
+        report('unknown');
+        throw new DirectoryAccessError(`未能获得文件夹写入权限：${errorMessage(error)}`);
       }
     } else {
       state = 'denied';
     }
     signal?.throwIfAborted();
     if (state !== 'granted') {
-      throw new Error('未获得文件夹写入权限，请重新选择下载文件夹。');
+      report('denied');
+      throw new DirectoryAccessError('未获得文件夹写入权限，请重新选择下载文件夹。');
     }
+    report('granted');
   }
 
   private async getAvailableFilename(
@@ -1355,12 +1365,6 @@ export class DownloadManager {
       return candidate;
     }
     throw new Error('无法为文件生成不重复的名称。');
-  }
-
-  private handlePersistenceError(error: unknown): void {
-    this.persistenceAvailable = false;
-    this.persistenceError = describePersistenceError(error);
-    this.notify();
   }
 
   private getGmDownload(): GmDownloadFn | undefined {

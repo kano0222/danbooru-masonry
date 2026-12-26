@@ -1303,6 +1303,23 @@ function exitMasonry(): void {
 }
 
 function bindTemplateTools(dialog: HTMLDialogElement): void {
+  const snapshot = (input: HTMLInputElement) => ({
+    value: input.value, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection,
+  });
+  const history = new Map<HTMLInputElement, { before: ReturnType<typeof snapshot>; after: string }[]>();
+  const edit = (input: HTMLInputElement, apply: () => void) => {
+    const before = snapshot(input);
+    apply();
+    if (before.value !== input.value) {
+      const stack = history.get(input) ?? [];
+      stack.push({ before, after: input.value });
+      if (stack.length > 50) stack.shift();
+      history.set(input, stack);
+    }
+    input.focus();
+    changed(input);
+  };
+  byId('dmh-download-template-reset')?.addEventListener('click', () => history.clear());
   const tokens = document.querySelectorAll<HTMLButtonElement>('#dmh-template-tokens [data-token]');
   let target: HTMLInputElement | undefined;
   const select = (input?: HTMLInputElement) => {
@@ -1321,20 +1338,29 @@ function bindTemplateTools(dialog: HTMLDialogElement): void {
     if (!input) continue;
     input.addEventListener('focus', () => select(input));
     input.addEventListener('input', () => changed(input));
-    byId('dmh-reset-' + key)?.addEventListener('click', () => {
-      input.value = template;
+    input.addEventListener('keydown', event => {
+      if (event.isComposing || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) ||
+          event.key.toLowerCase() !== 'z') return;
+      const stack = history.get(input);
+      const last = stack?.at(-1);
+      // 普通输入仍交给浏览器撤销，直到回到按钮编辑后的值。
+      if (!last || last.after !== input.value) return;
+      event.preventDefault();
+      stack?.pop();
+      const { value, start, end, direction } = last.before;
+      input.value = value;
+      input.setSelectionRange(start, end, direction ?? undefined);
       changed(input);
-      input.focus();
     });
+    byId('dmh-reset-' + key)?.addEventListener('click', () => edit(input, () => { input.value = template; }));
   }
   tokens.forEach(button => button.addEventListener('click', () => {
-    if (!target) return;
-    target.setRangeText(`{${button.dataset.token}}`, target.selectionStart ?? target.value.length,
-      target.selectionEnd ?? target.value.length, 'end');
-    target.focus();
-    changed(target);
+    const input = target;
+    if (!input) return;
+    edit(input, () => input.setRangeText(`{${button.dataset.token}}`, input.selectionStart ?? input.value.length,
+      input.selectionEnd ?? input.value.length, 'end'));
   }));
-  dialog.addEventListener('close', () => select());
+  dialog.addEventListener('close', () => { history.clear(); select(); });
 }
 
 function resetDownloadFilenameTemplates(): void {

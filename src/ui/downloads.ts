@@ -1,6 +1,6 @@
 import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
-import { downloads } from '../core/downloads';
+import { DIRECTORY_RESTORE_ERROR, DirectoryAccessError, downloads } from '../core/downloads';
 import { buildDownloadFilename, openPostInViewer, showSnackbar } from '../core/viewer';
 import { createDownloadSelection } from './downloadSelection';
 import { canSelectDownload, DownloadScope } from '../core/downloadScope';
@@ -197,7 +197,7 @@ export function bindDownloadPanel(state: AppState): void {
     if (cause instanceof Error && cause.name === 'AbortError') return;
     const message = cause instanceof Error ? cause.message : String(cause);
     const output = get('dmh-download-error');
-    if (output) output.textContent = t(message);
+    if (output && !(cause instanceof DirectoryAccessError)) output.textContent = t(message);
     showSnackbar(t(message));
   };
   const run = (action: () => Promise<unknown>) => {
@@ -224,12 +224,12 @@ export function bindDownloadPanel(state: AppState): void {
     }
     for (const [name, value] of Object.entries({
       total: scope.size, saved: scope.downloaded, running: scope.running, queued: scope.queued, pending: scope.pending,
-      directory: downloads.directoryName || t('浏览器默认下载目录'),
+      directory: downloads.directoryName || t(downloads.directoryRestoreFailed ? '需重新选择文件夹' : '浏览器默认下载目录'),
     })) {
       const field = get('dmh-confirm-' + name);
       if (field) field.textContent = String(value);
     }
-    setLabel('dmh-confirm-note', downloads.directoryName
+    setLabel('dmh-confirm-note', downloads.directoryRestoreFailed ? DIRECTORY_RESTORE_ERROR : downloads.directoryName
       ? '开始前可能需要授权写入此文件夹。'
       : '浏览器可能会询问是否允许下载多个文件。');
     setLabel('dmh-confirm-start', `下载 ${scope.pending} 张`);
@@ -427,7 +427,7 @@ export function bindDownloadPanel(state: AppState): void {
       try {
         await downloads.ready();
         if (stale()) return;
-        if (downloads.directoryName) {
+        if (downloads.directoryName || downloads.directoryRestoreFailed) {
           await downloads.prepareDirectory();
         }
         if (stale() || downloads.batch.running) return;
@@ -541,6 +541,10 @@ export function bindDownloadPanel(state: AppState): void {
   });
   let scheduledRender = 0;
   downloads.subscribe(change => {
+    if (change && 'directoryPermission' in change) {
+      directory.permissionChanged(change.directoryPermission);
+      return;
+    }
     updateToolbar?.();
     // 卡片和查看器的状态同步不依赖管理弹窗，也不等待下一帧。
     if (change && !('queue' in change)) refreshDownloadButtons('postId' in change ? change.postId : undefined);

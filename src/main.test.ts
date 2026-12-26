@@ -1323,6 +1323,24 @@ describe('download template drafts', () => {
     expect(token.disabled).toBe(true);
   });
 
+  it('undoes a field reset with its selection and leaves typed changes to native undo', async () => {
+    const input = await setupDraft();
+    const setSelectionRange = vi.fn();
+    Object.assign(input, { value: 'draft', selectionStart: 1, selectionEnd: 4, selectionDirection: 'backward', setSelectionRange });
+    nodes.get('dmh-reset-pixiv')!.handlers.get('click')!.forEach(fn => fn({}));
+    const resetValue = input.value;
+    const preventDefault = vi.fn();
+    const undo = () => input.handlers.get('keydown')!.forEach(fn => fn({ metaKey: true, key: 'z', preventDefault }));
+    input.value += 'x';
+    undo();
+    expect(preventDefault).not.toHaveBeenCalled();
+    input.value = resetValue;
+    undo();
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(input.value).toBe('draft');
+    expect(setSelectionRange).toHaveBeenCalledWith(1, 4, 'backward');
+  });
+
   it('saves fields together and keeps empty drafts out of storage', async () => {
     const save = vi.fn(); vi.stubGlobal('GM_setValue', save);
     const input = await setupDraft();

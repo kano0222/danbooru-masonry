@@ -243,6 +243,8 @@ export const english: Record<string, string> = {
   '下载管理功能': 'Download manager sections',
   '文件将保存到浏览器下载目录，无需额外授权。': 'Files go to your browser download folder. No folder permission is needed.',
   '正在检查文件夹权限…': 'Checking folder permission…',
+  '需重新选择文件夹': 'Choose a folder again',
+  '无法恢复下载文件夹。请重新选择文件夹或使用浏览器下载目录。': 'Could not restore your download folder. Choose it again or use the browser download folder.',
   '已获得写入权限。浏览器下次可能要求重新授权。': 'Write access granted. Your browser may ask again next time.',
   '需要写入权限。可在此授权，或在下载时按提示操作。': 'Write access is required. Grant access here or follow the prompt when downloading.',
   '写入权限被拒绝。请检查网站权限或重新选择文件夹。': 'Write access denied. Check site permissions or choose the folder again.',

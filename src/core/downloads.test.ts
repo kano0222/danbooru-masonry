@@ -219,6 +219,45 @@ function createManager(overrides: Partial<DownloadManagerOptions> = {}) {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('DownloadManager.download', () => {
+  it('blocks invalid restored folders before conversion or batch submission until explicitly reset', async () => {
+    const { manager, store, gm, xhr } = createManager();
+    store.handle = { name: 'old' } as FsaDirectoryHandle;
+    await manager.ready();
+    expect(manager.directoryRestoreFailed).toBe(true);
+    expect(manager.persistenceError).toBeFalsy();
+    await expect(manager.prepareDirectory()).rejects.toThrow('无法恢复下载文件夹');
+    await expect(manager.download(makePost({ isUgoira: true }), '1.gif')).rejects.toThrow('无法恢复下载文件夹');
+    await expect(manager.downloadBatch([{ post: makePost(), filename: '1.png' }])).rejects.toThrow('无法恢复下载文件夹');
+    expect(manager.batch.running).toBe(false);
+    expect(gm.calls).toHaveLength(0);
+    expect(xhr.calls).toHaveLength(0);
+    await manager.useBrowserDirectory();
+    expect(manager.directoryRestoreFailed).toBe(false);
+    const retry = manager.download(makePost(), '1.png');
+    await tick();
+    gm.calls[0].onload?.();
+    await expect(retry).resolves.toBe('downloaded');
+  });
+
+  it('recovers from a folder read failure by choosing another folder and reports permission changes', async () => {
+    const folder = new FakeDirectoryHandle('new');
+    const { manager, store, gm } = createManager({ showDirectoryPicker: async () => folder });
+    vi.spyOn(store, 'loadDirectoryHandle').mockRejectedValueOnce(new Error('read failed'));
+    await expect(manager.download(makePost(), '1.png')).rejects.toThrow('无法恢复下载文件夹');
+    expect(gm.calls).toHaveLength(0);
+    await manager.chooseDirectory();
+    const states: string[] = [];
+    manager.subscribe(change => {
+      if (change && 'directoryPermission' in change) states.push(change.directoryPermission);
+    });
+    folder.permission = 'denied';
+    await expect(manager.prepareDirectory()).rejects.toThrow('写入权限');
+    folder.permission = 'granted';
+    await manager.retryFailed('1');
+    expect(states).toEqual(['denied', 'granted']);
+    expect(folder.files.has('1.png')).toBe(true);
+  });
+
   it('keeps the latest network data, coalesces progress and rejects stale events', async () => {
     vi.useFakeTimers();
     const { manager, gm } = createManager();
@@ -1052,6 +1091,7 @@ describe('DownloadManager history persistence', () => {
 
     expect(manager.persistenceAvailable).toBe(false);
     expect(manager.persistenceError).toContain('IndexedDB');
+    expect(manager.directoryRestoreFailed).toBe(false);
   });
 });
 
