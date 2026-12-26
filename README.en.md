@@ -87,9 +87,19 @@ The screenshot shows an example configuration; defaults are listed above.
 
 <img src="docs/images/settings-panel.png" alt="Settings panel with two grouped columns" width="720">
 
+### Batch ZIP Downloads
+
+Use ▾ next to a batch download button in the selection bar or download manager and choose **Download as ZIP**. The main button still downloads files individually. Edit the archive name or include previously downloaded posts in the confirmation dialog. Files follow grid order and use your filename templates and ugoira format. Duplicate names receive numeric suffixes.
+
+Browser downloads are limited to 256 MiB per ZIP. A custom folder supports streaming archives smaller than 4 GiB with up to 65,534 files. Split larger selections into batches. When packing locally converted GIF or MP4 files, each ugoira source is limited to 512 MiB. The converted output must fit the remaining ZIP space. Without transfer progress, the size check may need to wait for the entire file.
+
+Cards and the viewer show queued, active and pending-save states. Failed transfers and conversions can be retried individually. Other files continue packing. Cancel the entire task before final saving. Only a successful save adds entries to history. A canceled or failed write may leave an empty file in a custom folder.
+
+If saving the entire archive fails, choose **Retry ZIP** in Download tasks. The script fetches the files again using the original filenames and ugoira settings and saves to the current destination. Retry information is kept only for the latest archive on this page and is lost on reload.
+
 ### Download History
 
-Open **Download manager → Download history** to search by post ID or filename. The default is 50 records per page. Choose 20, 50, or 100 and the script remembers your preference. For multiple pages, use the buttons below the list or enter a page number and press Enter. Changing the search brings you back to the first page.
+Open **Download manager → Download history** to search by post ID, filename, or ZIP name. The default is 50 records per page. Choose 20, 50, or 100 and the script remembers your preference. For multiple pages, use the buttons below the list or enter a page number and press Enter. Changing the search brings you back to the first page.
 
 Click a post ID to preview it. Choose **Back to download history**, close the viewer, press Esc, or use the browser’s Back button to return to your search results and position. If the post cannot be retrieved, the list stays open and shows the reason. Ctrl/⌘-click or middle-click to open the post in a new tab.
 
