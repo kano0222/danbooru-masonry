@@ -841,6 +841,67 @@ describe('DownloadManager directory mode', () => {
     expect(manager.records).toHaveLength(0);
   });
 
+  it.each(['granted', 'prompt', 'denied', 'unexpected'])('queries %s without prompting or touching files', async status => {
+    const { manager, store } = createManager();
+    const folder = new FakeDirectoryHandle('test');
+    folder.permission = status;
+    store.handle = folder;
+    await manager.ready();
+    expect(await manager.directoryPermission()).toBe(status === 'unexpected' ? 'unknown' : status);
+    expect(folder.permissionRequests).toBe(0);
+    expect(folder.files.size).toBe(0);
+  });
+
+  it('requests write access explicitly on browsers without queryPermission', async () => {
+    const { manager, store } = createManager();
+    const folder = new FakeDirectoryHandle('test');
+    Object.assign(folder, { queryPermission: undefined });
+    store.handle = folder;
+    await manager.ready();
+    expect(await manager.directoryPermission()).toBe('unknown');
+    expect(folder.permissionRequests).toBe(0);
+    await manager.prepareDirectory();
+    expect(folder.permissionRequests).toBe(1);
+  });
+
+  it('handles a throwing picker accessor and a restricted folder without losing the old destination', async () => {
+    vi.stubGlobal('unsafeWindow', { get showDirectoryPicker() { throw new Error('access'); } });
+    vi.stubGlobal('showDirectoryPicker', undefined);
+    const { manager, store } = createManager();
+    store.handle = new FakeDirectoryHandle('previous');
+    await manager.ready();
+    expect(manager.canChooseDirectory).toBe(false);
+    vi.stubGlobal('showDirectoryPicker', vi.fn().mockRejectedValue({ name: 'SecurityError' }));
+    expect(manager.canChooseDirectory).toBe(true);
+    await expect(manager.chooseDirectory()).rejects.toThrow('可写的子文件夹');
+    expect(manager.directoryName).toBe('previous');
+  });
+
+  it('keeps the current session destination when persistence fails and clears the warning on retry', async () => {
+    const { manager, store } = createManager({ showDirectoryPicker: async () => new FakeDirectoryHandle('new') });
+    await manager.ready();
+    vi.spyOn(store, 'saveDirectoryHandle').mockRejectedValueOnce(new Error('quota'));
+    await manager.chooseDirectory();
+    expect(manager.directoryName).toBe('new');
+    expect(manager.directorySaveFailed).toBe(true);
+    expect(manager.persistenceError).toBe('');
+    await manager.useBrowserDirectory();
+    expect(manager.directoryName).toBe('');
+    expect(manager.directorySaveFailed).toBe(false);
+  });
+
+  it('ignores a late directory restore after an explicit selection', async () => {
+    const { manager, store } = createManager({ showDirectoryPicker: async () => new FakeDirectoryHandle('new') });
+    let finish!: (folder: FsaDirectoryHandle) => void;
+    vi.spyOn(store, 'loadDirectoryHandle').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const ready = manager.ready();
+    await tick();
+    await manager.chooseDirectory();
+    finish(new FakeDirectoryHandle('old'));
+    await ready;
+    expect(manager.directoryName).toBe('new');
+  });
+
   it('rejects prepareDirectory when no folder is selected', async () => {
     const { manager } = createManager();
     await expect(manager.prepareDirectory()).rejects.toThrow('尚未选择下载文件夹');

@@ -423,6 +423,9 @@ export class DownloadManager {
   };
   /** 已选择目录的显示名；为空表示使用 GM_download 浏览器下载。 */
   directoryName = '';
+  /** 目录写入与下载历史分开提示，避免后续历史保存覆盖目录错误。 */
+  directorySaveFailed = false;
+  private directoryChanged = false;
   /** 历史或目录句柄持久化失败时的可展示错误；非空表示当前没有持久化保障。 */
   persistenceError = '';
   /** 最近一次持久化操作是否成功；IndexedDB 不可用时为 false。 */
@@ -701,9 +704,13 @@ export class DownloadManager {
   }
 
   private async restoreDirectory(): Promise<void> {
+    if (this.directoryChanged) return;
     try {
       const handle = await withTimeout(this.getStore().loadDirectoryHandle(), HISTORY_TIMEOUT_MS, RESTORE_TIMEOUT);
-      if (handle) {
+      if (handle && !this.directoryChanged) {
+        if (typeof handle.getFileHandle !== 'function' || !handle.name) {
+          throw new Error('选择下载文件夹失败：目录句柄无效。');
+        }
         this.directoryHandle = handle;
         this.directoryName = handle.name || '';
         this.notify();
@@ -853,6 +860,32 @@ export class DownloadManager {
     this.notify();
   }
 
+  get canChooseDirectory(): boolean {
+    return !!this.getShowDirectoryPicker();
+  }
+
+  get hasActiveDownloads(): boolean {
+    return this.inFlight.size > 0;
+  }
+
+  /** 只查询写入权限。打开设置时不请求授权，也不创建测试文件。 */
+  async directoryPermission(): Promise<'granted' | 'prompt' | 'denied' | 'unknown'> {
+    const handle = this.directoryHandle;
+    if (!handle?.queryPermission) return 'unknown';
+    try {
+      const status = await withTimeout(handle.queryPermission({ mode: 'readwrite' }), HISTORY_TIMEOUT_MS);
+      if (status === 'prompt' && !handle.requestPermission) return 'unknown';
+      if (status === 'granted' || status === 'prompt' || status === 'denied') return status;
+    } catch {
+      // 部分浏览器支持目录选择，但不能查询持久化句柄的权限。
+    }
+    return 'unknown';
+  }
+
+  get canRequestDirectoryPermission(): boolean {
+    return typeof this.directoryHandle?.requestPermission === 'function';
+  }
+
   /** 请求用户选择本地文件夹，并把目录句柄持久化到 IndexedDB。 */
   async chooseDirectory(): Promise<void> {
     const picker = this.getShowDirectoryPicker();
@@ -864,32 +897,34 @@ export class DownloadManager {
       handle = await picker({ mode: 'readwrite', id: 'danbooru-masonry-downloads' });
     } catch (error) {
       if (isAbortError(error)) return;
+      const name = (error as { name?: string } | null)?.name;
+      if (name === 'SecurityError' || name === 'NotAllowedError') {
+        throw new Error('浏览器拒绝了文件夹访问。请重新选择可写的子文件夹，或使用浏览器下载目录。');
+      }
       throw new Error(`选择下载文件夹失败：${errorMessage(error)}`);
     }
-    if (!handle || typeof handle.getFileHandle !== 'function') {
+    if (!handle?.name || typeof handle.getFileHandle !== 'function') {
       throw new Error('选择下载文件夹失败：目录句柄无效。');
     }
-    this.directoryHandle = handle;
-    this.directoryName = handle.name || '';
-    this.notify();
-    try {
-      await this.getStore().saveDirectoryHandle(handle);
-      this.persistenceAvailable = true;
-      this.persistenceError = '';
-    } catch (error) {
-      this.handlePersistenceError(error);
-    }
+    await this.setDirectory(handle);
   }
 
   /** 恢复为浏览器下载（GM_download），并清除已保存的目录句柄。 */
   async useBrowserDirectory(): Promise<void> {
-    this.directoryHandle = null;
-    this.directoryName = '';
+    await this.setDirectory(null);
+  }
+
+  private async setDirectory(handle: FsaDirectoryHandle | null): Promise<void> {
+    this.directoryChanged = true;
+    this.directoryHandle = handle;
+    this.directoryName = handle?.name ?? '';
+    this.directorySaveFailed = false;
     this.notify();
     try {
-      await this.getStore().saveDirectoryHandle(null);
-    } catch (error) {
-      this.handlePersistenceError(error);
+      await withTimeout(this.getStore().saveDirectoryHandle(handle), HISTORY_TIMEOUT_MS, '保存下载位置超时，请重试。');
+    } catch {
+      this.directorySaveFailed = true;
+      this.notify();
     }
   }
 
@@ -1257,10 +1292,10 @@ export class DownloadManager {
   }
 
   private async requireDirectoryHandle(): Promise<FsaDirectoryHandle> {
-    if (!this.directoryHandle) {
+    if (!this.directoryHandle && !this.directoryChanged) {
       try {
         const handle = await this.getStore().loadDirectoryHandle();
-        if (handle) {
+        if (handle && !this.directoryChanged) {
           this.directoryHandle = handle;
           this.directoryName = handle.name || '';
         }
@@ -1277,7 +1312,7 @@ export class DownloadManager {
   private async ensurePermission(handle: FsaDirectoryHandle, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     const descriptor = { mode: 'readwrite' as const };
-    let state = 'granted';
+    let state = handle.requestPermission ? 'prompt' : 'granted';
     if (handle.queryPermission) {
       try {
         state = await withTimeout(waitWithSignal(handle.queryPermission(descriptor), signal));
@@ -1294,6 +1329,7 @@ export class DownloadManager {
         state = await withTimeout(waitWithSignal(handle.requestPermission(descriptor), signal));
       } catch (error) {
         signal?.throwIfAborted();
+        if (isAbortError(error)) throw error;
         throw new Error(`未能获得文件夹写入权限：${errorMessage(error)}`);
       }
     } else {

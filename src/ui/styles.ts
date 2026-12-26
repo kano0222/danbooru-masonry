@@ -373,6 +373,8 @@ export function installStyles(): void {
     .dmh-download-pane:focus-visible { outline: 2px solid var(--dmh-focus-ring); outline-offset: -2px; }
     .dmh-download-manager p { margin: 0; overflow-wrap: anywhere; }
     .dmh-download-directory { color: var(--dmh-text-strong); font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+    #dmh-directory-warning:not(.dmh-directory-locked) { color: var(--dmh-danger); }
+    #dmh-directory-warning:empty, #dmh-grant-directory[hidden] { display: none; }
     .dmh-settings-group.dmh-destination-summary { flex-direction: row; align-items: center; justify-content: space-between; padding-block: 10px; }
     .dmh-destination-summary > div { min-width: 0; }
     .dmh-destination-summary button { flex: none; }

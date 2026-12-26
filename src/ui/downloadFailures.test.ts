@@ -72,7 +72,8 @@ function setup(): Harness {
   const failureMore = make('dmh-download-failures-more');
   const historyList = make('dmh-download-history');
   const batchStatus = make('dmh-batch-status');
-  for (const id of ['dmh-edit-directory', 'dmh-directory-summary', 'dmh-download-directory', 'dmh-choose-directory', 'dmh-browser-directory']) make(id);
+  for (const id of ['dmh-edit-directory', 'dmh-directory-summary', 'dmh-download-directory', 'dmh-choose-directory',
+    'dmh-browser-directory', 'dmh-directory-hint', 'dmh-directory-status', 'dmh-directory-warning', 'dmh-grant-directory']) make(id);
   const tabs = ['manager', 'history', 'settings'].map(name => {
     const tab = make(`dmh-download-tab-${name}`);
     tab.dataset.downloadTab = name;
@@ -209,7 +210,55 @@ it('opens download settings from the task summary without launching the director
   expect(choose).not.toHaveBeenCalled();
 });
 
+it('keeps the browser fallback available when the picker is unsupported', async () => {
+  vi.spyOn(downloads, 'canChooseDirectory', 'get').mockReturnValue(false);
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  await flush();
+  const original = downloads.directoryName;
+  try {
+    downloads.directoryName = 'old';
+    harness.opener.fire('click');
+    harness.tabs[2].fire('click');
+    expect((document.getElementById('dmh-choose-directory') as HTMLButtonElement).disabled).toBe(true);
+    expect((document.getElementById('dmh-browser-directory') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.getElementById('dmh-directory-hint')?.textContent).toContain('不支持');
+    await flush();
+  } finally {
+    downloads.directoryName = original;
+  }
+});
+
+it('queries permissions on settings entry only and ignores stale permission results', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  await flush();
+  let finish!: (result: 'denied') => void;
+  const check = vi.spyOn(downloads, 'directoryPermission')
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue('granted');
+  const original = downloads.directoryName;
+  try {
+    downloads.directoryName = 'old';
+    harness.opener.fire('click');
+    expect(check).not.toHaveBeenCalled();
+    harness.tabs[2].fire('click');
+    harness.state.onDownloadPostsChanged?.();
+    expect(check).toHaveBeenCalledOnce();
+    downloads.directoryName = 'new';
+    harness.state.onDownloadPostsChanged?.();
+    await flush();
+    finish('denied');
+    await flush();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(document.getElementById('dmh-directory-status')?.textContent).toContain('已获得');
+  } finally {
+    downloads.directoryName = original;
+  }
+});
+
 it('mirrors the destination and locks directory controls throughout a batch', async () => {
+  vi.stubGlobal('showDirectoryPicker', vi.fn());
   const harness = setup();
   unsubscribers.push(harness.unsub);
   await flush();
