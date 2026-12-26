@@ -3,6 +3,7 @@ import { invalidateLayout } from './masonry';
 import { setText } from '../utils/dom';
 
 export function resetSearch(state: AppState, tags: string, page = 1): void {
+  state.downloadSelection?.exit();
   invalidateLayout(state);
   state.tags = tags.trim();
   state.page = page;
@@ -15,6 +16,7 @@ export function resetSearch(state: AppState, tags: string, page = 1): void {
   state.viewerIndex = -1;
   state.viewerPost = null;
   state.requestToken += 1;
+  state.onDownloadPostsChanged?.();
   const input = document.getElementById('dmh-tags') as HTMLInputElement | null;
   if (input) input.value = state.tags;
   const pageInput = document.getElementById('dmh-page') as HTMLInputElement | null;
@@ -25,6 +27,7 @@ export function resetSearch(state: AppState, tags: string, page = 1): void {
     grid.innerHTML = '';
     grid.style.height = '0px';
   }
+  state.downloadSelection?.clearCards();
   setText('dmh-message', '');
 }
 

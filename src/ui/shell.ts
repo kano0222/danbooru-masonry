@@ -87,6 +87,7 @@ export function renderShell(state: AppState): void {
           </div>
           <div class="dmh-toolbar-actions">
             <div class="dmh-status" id="dmh-status" data-i18n="已加载 0 张">${t("已加载 0 张")}</div>
+            <button class="dmh-theme-button dmh-icon-button" id="dmh-selection-toggle" type="button" aria-pressed="false" aria-controls="dmh-selection-bar" ${attributeMarkup('data-dmh-tooltip', '多选图片')} ${attributeMarkup('aria-label', '多选图片')}>${icons.selectImages}</button>
             <button class="dmh-theme-button dmh-icon-button" id="dmh-download-manager-open" type="button" aria-haspopup="dialog" aria-controls="dmh-download-manager" ${attributeMarkup('data-dmh-tooltip', '下载管理')} ${attributeMarkup('aria-label', '下载管理')}>
               ${icons.downloadManager}${icons.downloadManagerRing}
               <span id="dmh-download-active-count" aria-hidden="true" hidden></span>
@@ -103,6 +104,17 @@ export function renderShell(state: AppState): void {
         <div id="dmh-download-summary" role="tooltip" hidden></div>
       </header>
       ${renderDownloadPanel(state)}
+      <div id="dmh-selection-bar" role="group" ${attributeMarkup('aria-label', '批量下载')} hidden>
+        <div class="dmh-selection-stats" role="status" aria-live="polite">
+          <span id="dmh-selection-count"></span>
+          <small id="dmh-selection-details" hidden></small>
+        </div>
+        <button type="button" id="dmh-selection-all" aria-keyshortcuts="Control+A Meta+A" ${attributeMarkup('title', '全选已加载（Ctrl / ⌘ + A）')}>${textMarkup('全选')}</button>
+        <button type="button" id="dmh-selection-invert" aria-keyshortcuts="I" ${attributeMarkup('title', '反选已加载（I）')}>${textMarkup('反选')}</button>
+        <button type="button" id="dmh-selection-clear" disabled>${textMarkup('清空')}</button>
+        <button type="button" id="dmh-selection-download" disabled>${icons.download}<span id="dmh-selection-label"></span></button>
+        <button type="button" id="dmh-selection-exit" ${attributeMarkup('aria-label', '退出多选')} ${attributeMarkup('title', '退出多选')}>${icons.close}</button>
+      </div>
       <main class="dmh-grid" id="dmh-grid"></main>
       <div class="dmh-message" id="dmh-message"></div>
       <div class="dmh-scrollbar" id="dmh-scrollbar" role="scrollbar" ${attributeMarkup("aria-label", "瀑布流滚动位置")} aria-controls="dmh-grid" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">

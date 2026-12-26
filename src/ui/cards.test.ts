@@ -169,4 +169,60 @@ describe('card reconciliation for virtualized lists', () => {
     state.renderLayoutCards!([0, 1]);
     expect(grid.children.map((card) => card.dataset.index)).toEqual(['0', '1']);
   });
+
+  it('registers mounted cards and unregisters unloaded or reset cards with downloadSelection', () => {
+    const downloadSelection = {
+      active: false,
+      has: () => false,
+      mountCard: vi.fn(),
+      unmountCard: vi.fn(),
+      clearCards: vi.fn(),
+      toggle: vi.fn(),
+      preview: vi.fn(),
+    } as unknown as AppState['downloadSelection'];
+
+    const vState = { ...virtualState(), downloadSelection };
+    renderPosts(vState, vState.posts, 0, vi.fn());
+    expect(downloadSelection!.clearCards).toHaveBeenCalledOnce();
+
+    const cards = [0, 1, 2].map(cardStub);
+    const grid = gridStub(cards);
+    installDocument(grid, cards[1].button);
+
+    vState.renderLayoutCards!([0]);
+    expect(downloadSelection!.unmountCard).toHaveBeenCalledTimes(1);
+    expect(downloadSelection!.unmountCard).toHaveBeenCalledWith(cards[2]);
+    expect(downloadSelection!.unmountCard).not.toHaveBeenCalledWith(cards[1]);
+
+    // Non-virtualized render mounts each created card and clears on reset.
+    const smallState = {
+      posts: [{ id: '10', width: 200, height: 200, fileUrl: 'https://example.test/10.jpg' } as Post],
+      listLayout: 'masonry',
+      started: true,
+      renderLayoutCards: null,
+      downloadSelection,
+    } as unknown as AppState;
+    const createdCards: unknown[] = [];
+    const makeDomNode = () => ({
+      className: '',
+      dataset: {} as Record<string, string>,
+      innerHTML: '',
+      classList: { toggle: vi.fn() },
+      querySelector: () => null,
+      addEventListener: vi.fn(),
+    });
+    const smallGrid = { appendChild: vi.fn() };
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => (id === 'dmh-grid' ? smallGrid : null),
+      createDocumentFragment: () => ({
+        appendChild: (node: unknown) => createdCards.push(node),
+      }),
+      createElement: () => makeDomNode(),
+    });
+
+    renderPosts(smallState, smallState.posts, 0, vi.fn());
+    expect(downloadSelection!.clearCards).toHaveBeenCalledTimes(2);
+    expect(downloadSelection!.mountCard).toHaveBeenCalledTimes(1);
+    expect(downloadSelection!.mountCard).toHaveBeenCalledWith(createdCards[0]);
+  });
 });

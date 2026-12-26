@@ -712,6 +712,7 @@ async function loadNextPage(state: AppState): Promise<void> {
     const posts = filterBlacklistedPosts(result.posts, state.blacklist);
     const startIndex = state.posts.length;
     state.posts.push(...posts);
+    state.onDownloadPostsChanged?.();
     renderPosts(state, posts, startIndex, (index) => showViewer(state, index));
     layoutMasonry(state);
     scheduleScrollControlsUpdate(state);
@@ -865,6 +866,8 @@ function setBlacklistControlsDisabled(disabled: boolean): void {
 function refreshPostsForBlacklist(state: AppState): void {
   const viewerPostId = isViewerOpen() ? getActiveViewerPost(state)?.id || '' : '';
   state.posts = filterBlacklistedPosts(state.sourcePosts, state.blacklist);
+  state.downloadSelection?.prune();
+  state.onDownloadPostsChanged?.();
   const grid = byId('dmh-grid');
   if (grid) grid.innerHTML = '';
   renderPosts(state, state.posts, 0, (index) => showViewer(state, index));
@@ -986,9 +989,17 @@ function handleHistoryNavigation(state: AppState, event: PopStateEvent): void {
     return;
   }
 
+  // 关闭同一搜索下的多选预览，无需重建卡片或清除范围起点。
+  if (state.downloadSelection?.active && isViewerOpen() && !target.viewerPostId && target.key === state.historyKey) {
+    closeViewer(state);
+    state.viewerIndex = -1;
+    return;
+  }
+
   cacheCurrentSearch(state);
   closeViewer(state);
   closeAutocomplete(state);
+  if (target.key !== state.historyKey) state.downloadSelection?.exit();
   const snapshot = state.searchSnapshots.get(target.key);
   state.historyKey = target.key;
   state.updateTagDetails?.(target.tags);
@@ -1012,6 +1023,8 @@ function handleHistoryNavigation(state: AppState, event: PopStateEvent): void {
   state.totalPages = snapshot.totalPages;
   state.page = snapshot.nextPage;
   state.posts = [...snapshot.posts];
+  state.downloadSelection?.prune();
+  state.onDownloadPostsChanged?.();
   state.sourcePosts = [...snapshot.sourcePosts];
   state.postPages = new Map(snapshot.postPages);
   state.done = snapshot.done;

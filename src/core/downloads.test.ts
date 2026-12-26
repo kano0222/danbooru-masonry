@@ -1668,3 +1668,34 @@ describe('DownloadManager ugoira conversion', () => {
     expect(manager.failures.has('20')).toBe(false);
   });
 });
+
+describe('DownloadManager.isQueued', () => {
+  it('tracks waiting batch items, excludes the active item, and clears on cancel or stop', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { manager, gm } = createManager();
+    expect(manager.isQueued('1')).toBe(false);
+
+    const batch = manager.downloadBatch([
+      { post: makePost({ id: '1' }), filename: '1.png' },
+      { post: makePost({ id: '2' }), filename: '2.png' },
+      { post: makePost({ id: '3' }), filename: '3.png' },
+    ]);
+    await tick();
+
+    expect(manager.isDownloading('1')).toBe(true);
+    expect(manager.isQueued('1')).toBe(false);
+    expect(manager.isQueued('2')).toBe(true);
+    expect(manager.isQueued(' 3 ')).toBe(true);
+
+    expect(manager.cancelQueued('2')).toBe(true);
+    expect(manager.isQueued('2')).toBe(false);
+    expect(manager.isQueued('3')).toBe(true);
+
+    manager.stopBatch();
+    await batch;
+    expect(manager.isQueued('1')).toBe(false);
+    expect(manager.isQueued('2')).toBe(false);
+    expect(manager.isQueued('3')).toBe(false);
+    expect(gm.calls).toHaveLength(1);
+  });
+});

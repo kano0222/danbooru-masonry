@@ -230,7 +230,11 @@ function abortError(signal?: AbortSignal): Error {
   return isCanceledError(reason) ? (reason as Error) : createCanceledError();
 }
 
-type DownloadChange = { postId: string; history?: boolean; progressOnly?: boolean } | { history: true } | undefined;
+type DownloadChange =
+  | { postId: string; history?: boolean; progressOnly?: boolean; queue?: true }
+  | { history: true }
+  | { queue: true }
+  | undefined;
 const HISTORY_CHANNEL = 'danbooru-masonry.downloads';
 const DB_NAME = 'danbooru-masonry';
 const DB_VERSION = 1;
@@ -617,11 +621,17 @@ export class DownloadManager {
   }
 
   cancelQueued(id: string): boolean {
-    if (this.inFlight.has(id) || !this.queuedIds.delete(id)) return false;
-    this.batchItemStates.set(id, 'removed');
+    const key = normalizeId(id);
+    if (!key || this.inFlight.has(key) || !this.queuedIds.delete(key)) return false;
+    this.batchItemStates.set(key, 'removed');
     this.batch.canceled++;
-    this.notify();
+    this.notify({ postId: key, queue: true });
     return true;
+  }
+
+  isQueued(id: string): boolean {
+    const key = normalizeId(id);
+    return !!key && this.queuedIds.has(key) && !this.inFlight.has(key);
   }
 
   isDownloading(id: string): boolean {
@@ -775,7 +785,7 @@ export class DownloadManager {
       const id = normalizeId(item.post?.id);
       if (id) {
         this.batchItemStates.set(id, 'pending');
-        this.queuedIds.add(id);
+        if (!this.has(id)) this.queuedIds.add(id);
       }
     }
     this.batch.running = true;
@@ -786,7 +796,7 @@ export class DownloadManager {
     this.batch.ignored = 0;
     this.batch.canceled = 0;
     this.batch.stopping = false;
-    this.notify();
+    this.notify(this.queuedIds.size ? { queue: true } : undefined);
     try {
       for (const item of items) {
         if (this.batch.stopping) break;
@@ -798,7 +808,7 @@ export class DownloadManager {
           else this.batch.skipped++;
           continue;
         }
-        this.queuedIds.delete(id);
+        const wasQueued = this.queuedIds.delete(id);
         this.batchItemId = id || null;
         try {
           const result = await this.download(item.post, item.filename);
@@ -821,14 +831,15 @@ export class DownloadManager {
         } finally {
           this.batchItemId = null;
         }
-        this.notify();
+        this.notify(wasQueued ? { postId: id, queue: true } : undefined);
       }
     } finally {
+      const hadQueued = this.queuedIds.size > 0;
       this.batch.running = false;
       this.queuedIds.clear();
       this.batch.stopping = false;
       this.batchItemId = null;
-      this.notify();
+      this.notify(hadQueued ? { queue: true } : undefined);
     }
   }
 

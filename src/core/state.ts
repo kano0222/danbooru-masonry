@@ -1,4 +1,5 @@
 import type { BooruAdapter, Post } from '../adapters/types';
+import type { DownloadSelection } from '../ui/downloadSelection';
 import { CARD_SIZE_OPTIONS, DEFAULT_CARD_WIDTH, LAYOUT_OPTIONS, type ListLayout } from './masonry';
 import { TagTranslationStore } from '../data/tagTranslation';
 import type { BlacklistConfig } from './blacklist';
@@ -110,6 +111,8 @@ export interface AppState {
   starting: boolean;
   loadMore: (() => Promise<void>) | null;
   updateTagDetails?: (tags: string) => void;
+  downloadSelection?: DownloadSelection;
+  onDownloadPostsChanged?: () => void;
   requestToken: number;
   resizeRaf: number;
   layoutObserver: ResizeObserver | null;

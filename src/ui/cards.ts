@@ -4,7 +4,7 @@ import type { AppState } from '../core/state';
 import { invalidateLayout, isVirtualized, scheduleLayoutMasonry } from '../core/masonry';
 import { downloadPost } from '../core/viewer';
 import { updateDownloadButton } from './downloadButtons';
-import { isDownloadSelectionMode, selectedDownloadIds, toggleDownloadSelection } from './downloads';
+import { canSelectDownload } from '../core/downloadScope';
 import { getPostThumbnailUrl } from '../core/postImage';
 import { escapeAttr, escapeHtml } from '../utils/escape';
 import { openInTab } from '../utils/dom';
@@ -17,7 +17,10 @@ export function renderPosts(
   onOpen: (index: number) => void,
 ): void {
   // A new search or rebuilt list replaces existing posts; don't reuse the old layout cache.
-  if (startIndex === 0) invalidateLayout(state);
+  if (startIndex === 0) {
+    invalidateLayout(state);
+    state.downloadSelection?.clearCards();
+  }
   state.renderLayoutCards = (indices) => reconcileCards(state, indices, onOpen);
   // Large lists let layoutMasonry mount only cards near the viewport.
   if (isVirtualized(state)) return;
@@ -32,6 +35,7 @@ function reconcileCards(state: AppState, indices: number[], onOpen: (index: numb
   for (const card of grid.querySelectorAll<HTMLElement>('.dmh-card')) {
     const index = Number(card.dataset.index);
     if (!wanted.has(index) && !card.contains(document.activeElement)) {
+      state.downloadSelection?.unmountCard(card);
       // Drop the thumbnail URL so the browser can release off-screen decoded images.
       const image = card.querySelector<HTMLImageElement>('img');
       if (image) {
@@ -89,19 +93,35 @@ function appendCards(
         <button class="dmh-card-action dmh-card-download-button" type="button" data-card-action="download" ${attributeMarkup("aria-label", "下载原图")}>${icons.download}</button>
       </div>
       <input type="checkbox" class="dmh-download-select" ${attributeMarkup('aria-label', '选择这张图片')}>
+      <button type="button" class="dmh-selection-preview" ${attributeMarkup('aria-label', '预览')} ${attributeMarkup('title', '预览（Alt + 点击图片）')}>${icons.preview}</button>
     `;
     const downloadButton = card.querySelector<HTMLElement>('.dmh-card-download-button');
     if (downloadButton) updateDownloadButton(downloadButton, post.id);
     const checkbox = card.querySelector<HTMLInputElement>('.dmh-download-select');
     if (checkbox) {
-      checkbox.checked = selectedDownloadIds.has(post.id);
-      checkbox.addEventListener('click', (event) => event.stopPropagation());
-      checkbox.addEventListener('change', () => toggleDownloadSelection(post.id));
+      checkbox.disabled = !canSelectDownload(post);
+      checkbox.checked = state.downloadSelection?.has(post.id) ?? false;
+      checkbox.addEventListener('click', event => {
+        event.stopPropagation();
+        state.downloadSelection?.toggle(post, card, event.shiftKey);
+      });
+      checkbox.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || (event.key === ' ' && event.shiftKey)) {
+          event.preventDefault();
+          if (event.repeat || !state.downloadSelection?.active) return;
+          if (event.key === 'Enter') state.downloadSelection.preview(postIndex, true, onOpen);
+          else state.downloadSelection.toggle(post, card, true);
+        }
+      });
       card.classList.toggle('dmh-download-selected', checkbox.checked);
     }
-    card.addEventListener('click', () => {
-      if (isDownloadSelectionMode()) toggleDownloadSelection(post.id);
-      else onOpen(postIndex);
+    card.addEventListener('click', event => {
+      const selection = state.downloadSelection;
+      if (!selection?.active) onOpen(postIndex);
+      else if (event.altKey || (event.target as Element).closest('.dmh-selection-preview')) {
+        event.preventDefault();
+        selection.preview(postIndex, false, onOpen);
+      } else selection.toggle(post, card, event.shiftKey);
     });
     card.querySelector<HTMLElement>('.dmh-card-actions')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -131,6 +151,7 @@ function appendCards(
       image.hidden = true;
       card.querySelector<HTMLElement>('.dmh-card-error')?.removeAttribute('hidden');
     });
+    state.downloadSelection?.mountCard(card);
     fragment.appendChild(card);
   });
   grid.appendChild(fragment);

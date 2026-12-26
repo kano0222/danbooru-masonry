@@ -1,4 +1,10 @@
 export const icons = {
+  preview: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+    <path stroke-linecap="round" d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5"/>
+  </svg>`,
+  selectImages: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7.5 12 3 3 6-6"/>
+  </svg>`,
   downloadManager: `<svg class="dmh-manager-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M12 3v11m-4-4 4 4 4-4M5 9l-3 8v3a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-3l-3-8"/>
     <path d="M2 17h6l1.5 1.5h5L16 17h6"/>

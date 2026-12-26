@@ -218,6 +218,7 @@ export function closeViewer(state: AppState): void {
   if (!byId('dmh-settings-panel')?.classList.contains('dmh-open')) {
     document.documentElement.classList.remove('dmh-no-scroll');
   }
+  state.downloadSelection?.restorePreviewFocus();
 }
 
 export async function showAdjacentViewerPost(state: AppState, direction: 1 | -1): Promise<void> {
