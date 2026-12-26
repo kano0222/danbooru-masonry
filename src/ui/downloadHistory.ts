@@ -15,6 +15,7 @@ export function renderHistoryList(): string {
       </label>
     </div>
     <p id="dmh-history-message" role="status"></p>
+    <button class="dmh-template-reset" type="button" id="dmh-history-new" hidden></button>
     <ul class="dmh-download-history-list" id="dmh-download-history"></ul>
     <nav id="dmh-history-pager" ${attributeMarkup('aria-label', '下载记录分页')} hidden>
       ${button('first', '首页', '«')}${button('prev', '上一页', '‹')}
@@ -26,6 +27,7 @@ export function renderHistoryList(): string {
 
 export function bindDownloadHistory(postUrl: (id: string) => string, cancelPending: () => void) {
   const list = byId('dmh-download-history');
+  const refresh = byId<HTMLButtonElement>('dmh-history-new');
   const count = byId('dmh-download-history-count');
   const search = byId<HTMLInputElement>('dmh-download-history-search');
   const size = byId<HTMLSelectElement>('dmh-history-size');
@@ -41,11 +43,63 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
   let page = 1;
   let pages = 1;
   let matches: DownloadRecord[] | undefined;
+  let snapshot: Map<string, DownloadRecord> | undefined;
+  const added = new Set<string>();
+  const changed = new Set<string>();
+  let reordered = false;
+  let deferred = false;
   const queryText = () => search?.value.trim().toLowerCase() ?? '';
   const includes = (r: DownloadRecord, query: string) => !query ||
     `${r.id} ${r.filename}`.toLowerCase().includes(query);
   function discard() {
     matches = undefined;
+    snapshot = undefined;
+    added.clear();
+    changed.clear();
+    reordered = false;
+    deferred = false;
+    if (refresh) refresh.hidden = true;
+  }
+
+  // 单条下载只检查变化的记录。导入或跨标签页全量同步时才重新核对整份列表。
+  function invalidate(visible: boolean, previewing: boolean, record?: DownloadRecord) {
+    if (!matches) return true;
+    if (!downloads.records.length || (!record && matches.some(r => !downloads.has(r.id)))) {
+      discard();
+      return false;
+    }
+    if (!previewing && (!visible || (!deferred && page === 1 && !list?.scrollTop))) {
+      discard();
+      return true;
+    }
+    const query = queryText();
+    snapshot ??= new Map(matches.map(r => [r.id, r]));
+    if (!record) {
+      added.clear();
+      changed.clear();
+      reordered = false;
+    }
+    let index = 0;
+    for (const item of record ? [record] : downloads.records) {
+      const previous = snapshot.get(item.id);
+      const found = includes(item, query);
+      if (!previous) {
+        if (found) added.add(item.id);
+        else added.delete(item.id);
+        continue;
+      }
+      if (!record && matches[index++]?.id !== item.id) reordered = true;
+      if (!found || previous.filename !== item.filename || previous.downloadedAt !== item.downloadedAt ||
+          previous.url !== item.url || previous.source !== item.source) changed.add(item.id);
+      else changed.delete(item.id);
+    }
+    deferred = added.size > 0 || changed.size > 0 || reordered;
+    if (first) first.disabled = page === 1 && !deferred;
+    if (refresh) {
+      if (deferred) localizeText(refresh, added.size ? `↑ 有 ${added.size} 条新下载记录` : '下载记录已更新，点击刷新');
+      refresh.hidden = !deferred;
+    }
+    return true;
   }
 
   function draw(requested: number, resetScroll = true) {
@@ -67,7 +121,7 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
     if (pager) pager.hidden = pages === 1;
     if (input && (resetScroll || document.activeElement !== input || pages === 1)) input.value = String(page);
     if (total) total.textContent = String(pages);
-    if (first) first.disabled = page === 1;
+    if (first) first.disabled = page === 1 && !deferred;
     if (prev) prev.disabled = page === 1;
     for (const button of [next, last]) if (button) button.disabled = page === pages;
     list.innerHTML = length ? matches.slice(start, end).map(record =>
@@ -84,7 +138,12 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
   }
 
   search?.addEventListener('input', () => { discard(); draw(1); });
-  first?.addEventListener('click', () => draw(1));
+  refresh?.addEventListener('click', () => {
+    discard();
+    draw(1);
+    (list?.querySelector('a') ?? search)?.focus({ preventScroll: true });
+  });
+  first?.addEventListener('click', () => { if (deferred) discard(); draw(1); });
   prev?.addEventListener('click', () => draw(page - 1));
   next?.addEventListener('click', () => draw(page + 1));
   last?.addEventListener('click', () => draw(pages));
@@ -111,7 +170,14 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
     if (row) list.scrollTop = row.getBoundingClientRect().top - top;
   });
   return {
-    invalidate: discard,
+    invalidate,
+    reopen() {
+      if (deferred) {
+        discard();
+        page = 1;
+        if (list) list.scrollTop = 0;
+      }
+    },
     render() { if (!matches) draw(page, false); },
     // 保留搜索和页码。若后台更新改变了排序，优先定位原记录。
     capture(id: string) {

@@ -1,7 +1,7 @@
 import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
 import { DIRECTORY_RESTORE_ERROR, DirectoryAccessError, downloads } from '../core/downloads';
-import { buildDownloadFilename, openPostInViewer, showExternalViewerPost, showSnackbar } from '../core/viewer';
+import { buildDownloadFilename, openPostInViewer, showExternalViewerPost, showSnackbar, updateHistoryNavigation } from '../core/viewer';
 import { HistorySequence } from '../core/historySequence';
 import { createDownloadSelection } from './downloadSelection';
 import { canSelectDownload, DownloadScope } from '../core/downloadScope';
@@ -363,6 +363,7 @@ export function bindDownloadPanel(state: AppState): void {
     render();
   };
   opener.addEventListener('click', () => {
+    history.reopen();
     if (downloads.batch.running || downloads.getDownloadTasks(0).active.length) {
       selectTab('manager');
       if (content) content.scrollTop = 0;
@@ -606,7 +607,18 @@ export function bindDownloadPanel(state: AppState): void {
       preview?.scope.refresh(id);
     }
     selection.setBusy(directory.busy || preparingBatch || downloads.batch.running, preparingBatch);
-    if (change && 'history' in change && change.history) history.invalidate();
+    if (change && 'history' in change && change.history) {
+      const sequence = state.downloadPreview?.sequence;
+      const kept = history.invalidate(dialog.open && activeTab === 'history', !!sequence || !!previewRequest,
+        'record' in change ? change.record : undefined);
+      if (!kept) {
+        cancelPending();
+        if (sequence) {
+          sequence.stop();
+          updateHistoryNavigation(state);
+        }
+      }
+    }
     failuresDirty = true;
     updateFailureBadge();
     if (!dialog.open) return;

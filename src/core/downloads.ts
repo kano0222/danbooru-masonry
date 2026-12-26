@@ -235,7 +235,7 @@ export class DirectoryAccessError extends Error {}
 
 type DownloadChange =
   | { directoryPermission: 'granted' | 'denied' | 'unknown' }
-  | { postId: string; history?: boolean; progressOnly?: boolean; queue?: true }
+  | { postId: string; history?: boolean; record?: DownloadRecord; progressOnly?: boolean; queue?: true }
   | { history: true }
   | { queue: true }
   | undefined;
@@ -504,7 +504,7 @@ export class DownloadManager {
     this.recordIds.add(id);
     this.recordsRevision++;
     this.removeFailure(id, 'completed');
-    this.notify({ postId: id, history: true });
+    this.notify({ postId: id, history: true, record });
   }
 
   /** 移除所有已在历史中的失败记录（调用方负责后续的 history 通知）。 */

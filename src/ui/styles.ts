@@ -748,7 +748,8 @@ export function installStyles(): void {
     .dmh-viewer.dmh-history-preview .dmh-viewer-nav:disabled { opacity: .35; cursor: default; transform: translateY(-50%); }
     .dmh-viewer.dmh-history-preview.dmh-chrome-hidden .dmh-viewer-nav { opacity: 0; }
     #dmh-history-position { font-variant-numeric: tabular-nums; pointer-events: none; }
-    #dmh-history-position:empty { display: none; }
+    #dmh-history-position:empty, #dmh-history-new[hidden] { display: none; }
+    #dmh-history-new { color: var(--dmh-accent); }
     #dmh-download-history .dmh-history-current { background: var(--dmh-accent-muted); border-radius: 5px; }
     #dmh-history-return { cursor: pointer; height: auto; min-height: 30px; line-height: 1.3; padding: 5px 10px; white-space: normal; }
     #dmh-history-message:empty { display: none; }

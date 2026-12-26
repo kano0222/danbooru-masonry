@@ -305,6 +305,8 @@ export const english: Record<string, string> = {
   '下载进度': 'Download progress',
   '下载记录': 'Download history',
   '返回下载记录': 'Back to download history',
+  '↑ 有 {count} 条新下载记录': '↑ New downloads ({count})',
+  '下载记录已更新，点击刷新': 'Download history changed. Click to refresh.',
   '该记录已不在当前列表中。': 'This record is no longer in the current list.',
   '导出记录': 'Export records',
   '导入记录': 'Import records',
