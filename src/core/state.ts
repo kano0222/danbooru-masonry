@@ -26,6 +26,7 @@ const HIDE_POPULAR_SEARCHES_STORAGE_KEY = 'danbooru-masonry.hidePopularSearches'
 const AUTO_ENTER_MASONRY_STORAGE_KEY = 'danbooru-masonry.autoEnterMasonry';
 const DOWNLOAD_FILENAME_TEMPLATES_STORAGE_KEY = 'danbooru-masonry.downloadFilenameTemplates';
 const UGOIRA_CONVERT_SETTINGS_STORAGE_KEY = 'danbooru-masonry.ugoiraConvert';
+const HISTORY_PAGE_SIZE_KEY = 'danbooru-masonry.downloadHistoryPageSize';
 const HIDE_NSFW_STORAGE_KEY = 'danbooru-masonry.hideNsfw';
 const VIEWER_TAGS_OPEN_STORAGE_KEY = 'danbooru-masonry.viewerTagsOpen';
 const TAG_CLICK_BEHAVIOR_STORAGE_KEY = 'danbooru-masonry.tagClickBehavior';
@@ -312,6 +313,17 @@ export function saveHidePopularSearches(value: boolean): void {
 
 export function saveDownloadFilenameTemplates(value: DownloadFilenameTemplates): void {
   saveSetting(DOWNLOAD_FILENAME_TEMPLATES_STORAGE_KEY, value);
+}
+
+export const HISTORY_PAGE_SIZES: readonly number[] = [20, 50, 100];
+
+export function getHistoryPageSize(): number {
+  const size = getStoredSetting(HISTORY_PAGE_SIZE_KEY);
+  return typeof size === 'number' && HISTORY_PAGE_SIZES.includes(size) ? size : 50;
+}
+
+export function saveHistoryPageSize(size: number): void {
+  saveSetting(HISTORY_PAGE_SIZE_KEY, size);
 }
 
 export function saveUgoiraConvertSettings(value: UgoiraConvertSettings): void {

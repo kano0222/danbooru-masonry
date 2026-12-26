@@ -496,6 +496,23 @@ it('disables both retry and dismiss for a failure that is currently downloading'
   expect(harness.failureList.innerHTML).toMatch(/data-dmh-dismiss-failed="8"[^>]*disabled/);
 });
 
+it('renders just one history page on demand and skips unrelated panel updates', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  await flush();
+  downloads.records = Array.from({ length: 101 }, (_, i) => ({
+    id: String(i + 1), filename: 'test.jpg', url: 'https://example.com/test.jpg', downloadedAt: 1000 - i, source: '',
+  }));
+  harness.opener.fire('click');
+  expect(harness.historyList.innerHTMLWrites).toBe(0);
+  harness.tabs[1].fire('click');
+  expect(harness.historyList.innerHTML.match(/data-dmh-open-post=/g)).toHaveLength(50);
+  harness.state.onDownloadPostsChanged?.();
+  harness.tabs[0].fire('click');
+  harness.tabs[1].fire('click');
+  expect(harness.historyList.innerHTMLWrites).toBe(1);
+});
+
 it('opens a download history post in the viewer and keeps modifier clicks native', async () => {
   const harness = setup();
   unsubscribers.push(harness.unsub);
@@ -508,6 +525,7 @@ it('opens a download history post in the viewer and keeps modifier clicks native
   }];
   await flush();
   harness.opener.fire('click');
+  harness.tabs[1].fire('click');
   expect(harness.historyList.innerHTML).toContain('data-dmh-open-post="42"');
 
   const link = {

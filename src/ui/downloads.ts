@@ -11,6 +11,7 @@ import { refreshDownloadButtons } from './downloadButtons';
 import { bindDownloadToolbar } from './downloadToolbar';
 import { bindDownloadTasks } from './downloadTasks';
 import { bindDownloadDirectory } from './downloadDirectory';
+import { bindDownloadHistory, renderHistoryList } from './downloadHistory';
 import { renderUgoiraSettings } from './ugoiraSettings';
 
 const FAILURE_PAGE_SIZE = 20;
@@ -85,11 +86,7 @@ export function renderDownloadPanel(state?: AppState): string {
             <span class="dmh-setting-label">${textMarkup('搜索下载记录')}</span>
             <input id="dmh-download-history-search" type="search" ${attributeMarkup('placeholder', '图片 ID 或文件名')}>
           </label>
-          <p class="dmh-setting-help dmh-download-status" id="dmh-download-history-count"></p>
-          <ul class="dmh-download-history-list" id="dmh-download-history"></ul>
-          <div class="dmh-download-controls">
-            <button class="dmh-template-reset" id="dmh-history-more" type="button">${textMarkup('显示更多')}</button>
-          </div>
+          ${renderHistoryList()}
         </section>
       </section>
       <section class="dmh-download-pane" id="dmh-download-pane-settings" role="tabpanel" aria-labelledby="dmh-download-tab-settings" data-download-pane="settings" tabindex="0" hidden>
@@ -151,6 +148,7 @@ export function bindDownloadPanel(state: AppState): void {
   let preparingBatch = false;
   const updateToolbar = bindDownloadToolbar(opener, dialog);
   const tasks = bindDownloadTasks(id => state.adapter.getPostUrl(id));
+  const history = bindDownloadHistory(id => state.adapter.getPostUrl(id));
   type DownloadTab = 'manager' | 'history' | 'settings';
   let activeTab: DownloadTab = 'manager';
   const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -167,6 +165,7 @@ export function bindDownloadPanel(state: AppState): void {
     }
     for (const pane of panes) pane.hidden = pane.dataset.downloadPane !== activeTab;
     if (dialog.open && name === 'manager') tasks?.render();
+    if (dialog.open && name === 'history') history.render();
     if (dialog.open) directory.render(name === 'settings', preparingBatch || downloads.batch.running);
   };
   tabs.forEach((tab, index) => {
@@ -192,7 +191,6 @@ export function bindDownloadPanel(state: AppState): void {
   });
   selectTab(activeTab);
   get('dmh-edit-directory')?.addEventListener('click', () => selectTab('settings', true));
-  let historyLimit = 50;
   const error = (cause: unknown) => {
     if (cause instanceof Error && cause.name === 'AbortError') return;
     const message = cause instanceof Error ? cause.message : String(cause);
@@ -235,7 +233,6 @@ export function bindDownloadPanel(state: AppState): void {
     setLabel('dmh-confirm-start', `下载 ${scope.pending} 张`);
     if (start) start.disabled = !scope.pending || downloads.batch.running || preparingBatch;
   };
-  let historyDirty = true;
   let failureLimit = FAILURE_PAGE_SIZE;
   let failureCount = -1;
   let failuresDirty = true;
@@ -347,16 +344,7 @@ export function bindDownloadPanel(state: AppState): void {
     if (progress) { progress.max = batch.total || 1; progress.value = processed; }
     const warning = get('dmh-download-error');
     if (warning && downloads.persistenceError) warning.textContent = t(downloads.persistenceError);
-    if (!historyDirty) return;
-    historyDirty = false;
-    const query = get<HTMLInputElement>('dmh-download-history-search')?.value.trim().toLowerCase() || '';
-    const records = query ? downloads.records.filter(record => `${record.id} ${record.filename}`.toLowerCase().includes(query)) : downloads.records;
-    const historyCount = get('dmh-download-history-count');
-    if (historyCount) localizeText(historyCount, `共 ${downloads.records.length} 条记录，匹配 ${records.length} 条`);
-    const list = get('dmh-download-history');
-    if (list) list.innerHTML = records.length ? records.slice(0, historyLimit).map(record => `<li><a data-dmh-open-post="${escapeHtml(record.id)}" target="_blank" rel="noopener noreferrer" href="${escapeHtml(state.adapter.getPostUrl(record.id))}">#${escapeHtml(record.id)}</a><span>${escapeHtml(record.filename)}</span><time>${escapeHtml(new Date(record.downloadedAt).toLocaleString())}</time></li>`).join('') : `<li>${t('暂无下载记录')}</li>`;
-    const more = get<HTMLButtonElement>('dmh-history-more');
-    if (more) more.hidden = records.length <= historyLimit;
+    if (activeTab === 'history') history.render();
   };
   state.onDownloadPostsChanged = () => { if (dialog.open) render(); };
   opener.addEventListener('click', () => {
@@ -366,7 +354,6 @@ export function bindDownloadPanel(state: AppState): void {
     }
     dialog.showModal();
     countedPosts = undefined;
-    historyDirty = true;
     render();
   });
   get('dmh-download-manager-close')?.addEventListener('click', () => dialog.close());
@@ -485,8 +472,6 @@ export function bindDownloadPanel(state: AppState): void {
     if (source === state.posts && token === state.requestToken) batch(scope.candidates(posts));
   });
   get('dmh-batch-stop')?.addEventListener('click', () => downloads.stopBatch());
-  get('dmh-download-history-search')?.addEventListener('input', () => { historyLimit = 50; historyDirty = true; render(); });
-  get('dmh-history-more')?.addEventListener('click', () => { historyLimit += 50; historyDirty = true; render(); });
   const historyList = get('dmh-download-history');
   historyList?.addEventListener('click', (event) => {
     const target = event.target as HTMLElement | null;
@@ -559,7 +544,7 @@ export function bindDownloadPanel(state: AppState): void {
       preview?.scope.refresh(id);
     }
     selection.setBusy(directory.busy || preparingBatch || downloads.batch.running, preparingBatch);
-    if (change && 'history' in change && change.history) historyDirty = true;
+    if (change && 'history' in change && change.history) history.invalidate();
     failuresDirty = true;
     updateFailureBadge();
     if (!dialog.open) return;

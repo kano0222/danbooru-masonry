@@ -410,10 +410,48 @@ export function installStyles(): void {
     .dmh-history-search input[type=search] { box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--dmh-border); border-radius: 6px; background: var(--dmh-surface); color: var(--dmh-text-strong); font: inherit; font-size: 13px; outline: 0; }
     .dmh-history-search input[type=search]:focus { border-color: var(--dmh-accent); box-shadow: 0 0 0 3px var(--dmh-focus-shadow); }
     #dmh-download-history, #dmh-download-failure-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
-    #dmh-download-history { max-height: 240px; }
+    #dmh-download-pane-history { min-height: 0; }
+    #dmh-download-pane-history > .dmh-settings-group { min-height: 0; height: min(70dvh, 840px); }
+    #dmh-download-pane-history .dmh-settings-group > :not(#dmh-download-history) { flex: none; }
+    #dmh-download-history { flex: 1 1 auto; min-height: 96px; overscroll-behavior: contain; scrollbar-gutter: stable; }
+    .dmh-history-summary, .dmh-history-summary label, #dmh-history-pager {
+      display: flex; align-items: center; gap: 6px; color: var(--dmh-text-muted); font-size: 13px; font-variant-numeric: tabular-nums;
+    }
+    .dmh-history-summary { justify-content: space-between; flex-wrap: wrap; }
+    .dmh-history-summary label { margin-left: auto; white-space: nowrap; }
+    #dmh-history-pager { justify-content: center; padding-top: 8px; border-top: 1px solid var(--dmh-border-subtle); }
+    #dmh-history-pager[hidden] { display: none; }
+    #dmh-app #dmh-history-pager button { width: 34px; padding: 0; font: 20px/1 system-ui, sans-serif; }
+    #dmh-history-page, #dmh-history-size {
+      box-sizing: border-box; height: 32px; padding: 0 5px; border: 1px solid var(--dmh-border); border-radius: 6px;
+      background: var(--dmh-surface); color: var(--dmh-text-strong); font: inherit;
+    }
+    #dmh-history-page { width: 5ch; min-width: 42px; text-align: center; }
+    #dmh-history-page:focus-visible, #dmh-history-size:focus-visible { outline: 2px solid var(--dmh-focus-ring); }
+    @media (max-width: 480px), (max-height: 680px) {
+      #dmh-download-content:has(#dmh-download-pane-history:not([hidden])) { padding: 8px; }
+      #dmh-download-pane-history > .dmh-settings-group { gap: 6px; height: 85dvh; }
+      #dmh-history-pager { gap: 4px; }
+      #dmh-app #dmh-history-pager button { width: 30px; }
+    }
+    @media (max-height: 580px) {
+      #dmh-download-pane-history > .dmh-settings-group { gap: 4px; padding-block: 6px; }
+      #dmh-history-title, .dmh-history-search > .dmh-setting-label {
+        position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+      }
+      #dmh-download-pane-history .dmh-download-controls { gap: 4px; }
+      #dmh-app #dmh-download-pane-history .dmh-download-controls button { padding-inline: 6px; }
+      #dmh-download-history { min-height: 64px; }
+      #dmh-history-pager { padding-top: 4px; }
+    }
+    @media (max-height: 460px) {
+      #dmh-download-pane-history, #dmh-download-pane-history > .dmh-settings-group { height: auto; flex: none; }
+      #dmh-download-history { max-height: 55dvh; }
+      #dmh-history-pager { position: sticky; bottom: 0; background: var(--dmh-surface); }
+    }
     #dmh-download-failure-list { max-height: min(260px, 36dvh); }
     #dmh-download-history li, #dmh-download-failure-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 10px; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--dmh-border-subtle); font-size: 13px; }
-    #dmh-download-history li:only-child { display: block; color: var(--dmh-text-muted); }
+    #dmh-download-history li.dmh-history-empty { display: block; padding: 24px 0; text-align: center; color: var(--dmh-text-muted); }
     #dmh-download-history li span { overflow-wrap: anywhere; }
     #dmh-download-history time { font-size: 12px; color: var(--dmh-text-muted); }
     #dmh-download-history a, #dmh-download-failure-list a { color: var(--dmh-accent); font-weight: 600; }
@@ -431,7 +469,6 @@ export function installStyles(): void {
     @media (max-width: 580px) {
       #dmh-download-history li { grid-template-columns: max-content minmax(0, 1fr); }
       #dmh-download-history time { grid-column: 2; }
-      #dmh-download-history li:only-child { display: block; }
     }
     @keyframes dmh-download-spin { to { transform: rotate(360deg); } }
     .dmh-video-badge { position: absolute; top: 6px; right: 6px; padding: 2px 6px; color: #fff; font-size: 12px; border-radius: 4px; background: rgba(0,0,0,.62); }

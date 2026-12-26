@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BooruAdapter } from '../adapters/types';
 import {
   createState,
+  getHistoryPageSize,
+  saveHistoryPageSize,
   parseListLayout,
   saveListLayout,
   parseThemeMode,
@@ -18,6 +20,19 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('restores a supported download history page size and defaults invalid values to 50', () => {
+  const values = new Map<string, unknown>();
+  stubSettings(values);
+  vi.stubGlobal('GM_setValue', (key: string, value: unknown) => values.set(key, value));
+  expect(getHistoryPageSize()).toBe(50);
+  for (const size of [20, 100, 50]) {
+    saveHistoryPageSize(size);
+    expect(getHistoryPageSize()).toBe(size);
+  }
+  values.set('danbooru-masonry.downloadHistoryPageSize', -1);
+  expect(getHistoryPageSize()).toBe(50);
 });
 
 describe('theme settings', () => {
