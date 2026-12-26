@@ -28,8 +28,8 @@ export class DanbooruAdapter implements BooruAdapter {
     return fetchPostsJson(this.origin, params, (raw) => this.normalizePost(raw));
   }
 
-  getPost(postId: string): Promise<Post | null> {
-    return fetchPostJson(this.origin, postId, (raw) => this.normalizePost(raw));
+  getPost(postId: string, signal?: AbortSignal): Promise<Post | null> {
+    return fetchPostJson(this.origin, postId, (raw) => this.normalizePost(raw), signal);
   }
 
   getPostCount(tags: string): Promise<number> {

@@ -129,8 +129,11 @@ export interface AppState {
   tagClickBehavior: TagClickBehavior;
   themeMode: ThemeMode;
   viewerIndex: number;
-  /** 从下载记录等外部入口打开、且不在当前瀑布流列表中的临时帖子。 */
+  /** 独立于当前瀑布流索引的临时帖子。 */
   viewerPost: Post | null;
+  downloadPreview?: { restore: () => void; closing?: boolean };
+  resumeDownloadPreview?: (postId: string) => boolean;
+  openDownloadHistory?: () => void;
   onViewerShown: ((postId: string) => void) | null;
   requestViewerClose: (() => void) | null;
   viewerChromeHidden: boolean;

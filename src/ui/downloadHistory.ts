@@ -14,6 +14,7 @@ export function renderHistoryList(): string {
         <select id="dmh-history-size">${HISTORY_PAGE_SIZES.map(n => `<option value="${n}">${n}</option>`).join('')}</select>
       </label>
     </div>
+    <p id="dmh-history-message" role="status"></p>
     <ul class="dmh-download-history-list" id="dmh-download-history"></ul>
     <nav id="dmh-history-pager" ${attributeMarkup('aria-label', '下载记录分页')} hidden>
       ${button('first', '首页', '«')}${button('prev', '上一页', '‹')}
@@ -23,7 +24,7 @@ export function renderHistoryList(): string {
     </nav>`;
 }
 
-export function bindDownloadHistory(postUrl: (id: string) => string) {
+export function bindDownloadHistory(postUrl: (id: string) => string, cancelPending: () => void) {
   const list = byId('dmh-download-history');
   const count = byId('dmh-download-history-count');
   const search = byId<HTMLInputElement>('dmh-download-history-search');
@@ -51,6 +52,7 @@ export function bindDownloadHistory(postUrl: (id: string) => string) {
     if (!list) return;
     const active = document.activeElement;
     const focusedId = resetScroll ? undefined : (active as HTMLElement | null)?.dataset?.dmhOpenPost;
+    if (resetScroll) cancelPending();
     const query = queryText();
     // 只复制引用。下载管理器会原地插入记录，不能直接用原数组作为浏览顺序。
     matches ??= query ? downloads.records.filter(r => includes(r, query)) : downloads.records.slice();
@@ -111,5 +113,36 @@ export function bindDownloadHistory(postUrl: (id: string) => string) {
   return {
     invalidate: discard,
     render() { if (!matches) draw(page, false); },
+    // 保留搜索和页码。若后台更新改变了排序，优先定位原记录。
+    capture(id: string) {
+      // 历史已失效但下一帧尚未重绘时，也要使用最新筛选结果。
+      if (!matches) draw(page, false);
+      if (!matches) return;
+      const scroll = list?.scrollTop ?? 0;
+      const start = (page - 1) * pageSize;
+      const offset = matches.slice(start, start + pageSize).findIndex(record => record.id === id);
+      const index = offset < 0 ? matches.findIndex(record => record.id === id) : start + offset;
+      if (index < 0) return;
+      const restore = (lastId: string, lastIndex: number) => {
+        if (!list) return;
+        const current = matches?.[lastIndex]?.id === lastId ? lastIndex : matches?.findIndex(record => record.id === lastId) ?? -1;
+        if (current < 0) {
+          search?.focus({ preventScroll: true });
+          return;
+        }
+        const targetPage = Math.floor(current / pageSize) + 1;
+        if (page !== targetPage) draw(targetPage);
+        list.scrollTop = scroll;
+        const row = list.children[current % pageSize];
+        const link = row?.querySelector('a');
+        link?.focus({ preventScroll: true });
+        if (offset < 0 || index !== current || id !== lastId) link?.scrollIntoView({ block: 'center' });
+        if (row) {
+          row.classList.add('dmh-history-current');
+          window.setTimeout(() => row.classList.remove('dmh-history-current'), 1600);
+        }
+      };
+      return { records: matches, index, restore };
+    },
   };
 }

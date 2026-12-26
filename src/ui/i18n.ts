@@ -304,6 +304,8 @@ export const english: Record<string, string> = {
   '停止队列': 'Stop queue',
   '下载进度': 'Download progress',
   '下载记录': 'Download history',
+  '返回下载记录': 'Back to download history',
+  '该记录已不在当前列表中。': 'This record is no longer in the current list.',
   '导出记录': 'Export records',
   '导入记录': 'Import records',
   '清空记录': 'Clear records',

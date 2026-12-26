@@ -106,6 +106,7 @@ interface MasonryHistoryEntry {
   startPage: number;
   loadedPage: number;
   viewerPostId?: string;
+  downloadPostId?: string;
   viewerPage?: number;
 }
 
@@ -132,11 +133,7 @@ export function boot(adapter: BooruAdapter, options: BootOptions = {}): void {
   initializeLanguage();
   const state = createState(adapter);
   const start = () => startMasonry(state, options);
-  state.onViewerShown = (postId) => syncViewerHistory(state, postId);
-  state.requestViewerClose = () => closeViewerFromHistory(state);
-  window.addEventListener('popstate', (event) =>
-    handleHistoryNavigation(state, event as PopStateEvent),
-  );
+  bindViewerHistory(state);
   state.loadMore = () => loadNextPage(state);
   void state.translations.load().then(() => translateOriginalPageTags(state));
   if (options.autoStart || canShowLaunchButton(location)) {
@@ -625,7 +622,10 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     if (!target.closest('.dmh-blacklist-composer')) closeBlacklistAutocomplete(state);
   });
   byId('dmh-viewer')?.addEventListener('click', (event) => {
-    if ((event.target as HTMLElement).id === 'dmh-viewer') closeViewerFromHistory(state);
+    const target = event.target as HTMLElement;
+    if (target.id === 'dmh-viewer' || (state.downloadPreview && target.closest('#dmh-history-return'))) {
+      closeViewerFromHistory(state);
+    }
   });
   byId('dmh-viewer')?.addEventListener('wheel', (event) => onViewerWheel(state, event as WheelEvent), {
     passive: false,
@@ -869,7 +869,7 @@ function refreshPostsForBlacklist(state: AppState): void {
   scheduleScrollControlsUpdate(state);
   setText('dmh-status', `已加载 ${state.posts.length} 张`);
 
-  if (!viewerPostId) return;
+  if (!viewerPostId || state.downloadPreview) return;
   const viewerIndex = state.posts.findIndex((post) => post.id === viewerPostId);
   if (viewerIndex < 0) {
     closeViewer(state);
@@ -972,6 +972,12 @@ function restartCurrentSearch(state: AppState): void {
   );
 }
 
+function bindViewerHistory(state: AppState): void {
+  state.onViewerShown = postId => syncViewerHistory(state, postId);
+  state.requestViewerClose = () => closeViewerFromHistory(state);
+  window.addEventListener('popstate', event => handleHistoryNavigation(state, event));
+}
+
 function handleHistoryNavigation(state: AppState, event: PopStateEvent): void {
   const target = getMasonryHistoryEntry(event.state);
   if (!state.started) {
@@ -983,6 +989,24 @@ function handleHistoryNavigation(state: AppState, event: PopStateEvent): void {
     return;
   }
 
+  // 同一搜索内从记录预览后退，不重建瀑布流，也不清除多选状态。
+  if (target.key === state.historyKey && !target.viewerPostId) {
+    if (state.downloadPreview && !target.downloadPostId) {
+      const { restore } = state.downloadPreview;
+      closeViewer(state);
+      restore();
+      return;
+    }
+    if (target.downloadPostId) {
+      if (state.resumeDownloadPreview?.(target.downloadPostId)) return;
+      // 搜索或选项卡变化后，旧的预览条目不能当成瀑布流导航。
+      state.resumeDownloadPreview = undefined;
+      history.replaceState(createMasonryHistoryState(state), '', location.href);
+      state.openDownloadHistory?.();
+      return;
+    }
+  }
+  state.resumeDownloadPreview = undefined;
   // 关闭同一搜索下的多选预览，无需重建卡片或清除范围起点。
   if (state.downloadSelection?.active && isViewerOpen() && !target.viewerPostId && target.key === state.historyKey) {
     closeViewer(state);
@@ -1085,6 +1109,7 @@ function createMasonryHistoryState(
       startPage: state.searchStartPage,
       loadedPage: state.loadedPage,
       viewerPostId,
+      downloadPostId: state.downloadPreview ? state.viewerPost?.id : undefined,
       viewerPage,
     },
   };
@@ -1093,6 +1118,14 @@ function createMasonryHistoryState(
 
 function syncViewerHistory(state: AppState, postId: string): void {
   const current = getMasonryHistoryEntry(history.state);
+  if (state.downloadPreview) {
+    if (current?.downloadPostId && current.key === state.historyKey) {
+      if (current.downloadPostId !== postId) history.replaceState(createMasonryHistoryState(state), '', location.href);
+      return;
+    }
+    history.pushState(createMasonryHistoryState(state), '', location.href);
+    return;
+  }
   const viewerPage = state.postPages.get(postId) ?? current?.viewerPage;
   const nextState = createMasonryHistoryState(
     state, postId, viewerPage,
@@ -1106,11 +1139,23 @@ function syncViewerHistory(state: AppState, postId: string): void {
 }
 
 function closeViewerFromHistory(state: AppState): void {
+  const current = getMasonryHistoryEntry(history.state);
+  const preview = state.downloadPreview;
+  if (preview) {
+    if (preview.closing) return;
+    if (current?.downloadPostId && current.key === state.historyKey) {
+      preview.closing = true;
+      history.back();
+    } else {
+      closeViewer(state);
+      preview.restore();
+    }
+    return;
+  }
   if (state.viewerPost) {
     closeViewer(state);
     return;
   }
-  const current = getMasonryHistoryEntry(history.state);
   if (current?.viewerPostId && current.key === state.historyKey) {
     history.back();
     return;

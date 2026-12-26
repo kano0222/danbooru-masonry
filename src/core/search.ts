@@ -15,6 +15,8 @@ export function resetSearch(state: AppState, tags: string, page = 1): void {
   state.loading = false;
   state.viewerIndex = -1;
   state.viewerPost = null;
+  state.downloadPreview = undefined;
+  state.resumeDownloadPreview = undefined;
   state.requestToken += 1;
   state.onDownloadPostsChanged?.();
   const input = document.getElementById('dmh-tags') as HTMLInputElement | null;

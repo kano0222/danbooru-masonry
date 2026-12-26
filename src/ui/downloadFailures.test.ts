@@ -544,8 +544,12 @@ it('opens a download history post in the viewer and keeps modifier clicks native
   };
   harness.historyList.fire('click', plain);
   expect(plain.preventDefault).toHaveBeenCalledOnce();
+  expect(harness.dialog.open).toBe(true);
+  const preview = vi.mocked(openPostInViewer).mock.calls[0][2]!;
+  expect(preview.current()).toBe(true);
+  preview.ready({ id: '42' } as Post);
   expect(harness.dialog.open).toBe(false);
-  expect(openPostInViewer).toHaveBeenCalledWith(harness.state, '42');
+  expect(openPostInViewer).toHaveBeenCalledWith(harness.state, '42', preview);
 
   vi.mocked(openPostInViewer).mockClear();
   harness.opener.fire('click');

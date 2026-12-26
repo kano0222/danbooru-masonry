@@ -128,6 +128,32 @@ function snackbarText(): string {
 }
 
 describe('opening download history posts in the viewer', () => {
+  it('keeps loaded history previews outside masonry navigation', async () => {
+    state.posts = [post('1'), post('2')];
+    const shown = vi.fn();
+    state.onViewerShown = shown;
+    const ready = vi.fn(() => { state.downloadPreview = { restore: vi.fn() }; });
+    await openPostInViewer(state, '1', { ready, current: () => true, message: vi.fn() });
+    expect(ready).toHaveBeenCalledWith(state.posts[0]);
+    expect(adapter.getPost).not.toHaveBeenCalled();
+    expect(shown).toHaveBeenCalledWith('1');
+    await showAdjacentViewerPost(state, 1);
+    expect(getActiveViewerPost(state)?.id).toBe('1');
+    closeViewer(state);
+    expect(state.downloadPreview).toBeUndefined();
+  });
+
+  it('ignores a response after the user left the history panel', async () => {
+    vi.mocked(adapter.getPost).mockResolvedValue(post('9'));
+    const ready = vi.fn();
+    let current = true;
+    const result = openPostInViewer(state, '9', { current: () => current, message: vi.fn(), ready });
+    current = false;
+    await expect(result).resolves.toBe(false);
+    expect(ready).not.toHaveBeenCalled();
+    expect(state.viewerPost).toBeNull();
+  });
+
   it('shows a loaded post at its existing masonry index without fetching', async () => {
     state.posts = [post('1'), post('2')];
     const shown = vi.fn();

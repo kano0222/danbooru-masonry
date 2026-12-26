@@ -33,49 +33,69 @@ export function getActiveViewerPost(state: AppState): Post | undefined {
 
 export function showViewer(state: AppState, index: number): void {
   if (index < 0 || index >= state.posts.length) return;
+  state.downloadPreview = undefined;
   viewerPostRequest += 1;
   state.viewerPost = null;
   state.viewerIndex = index;
   presentViewerPost(state, state.posts[index], true);
 }
 
-/** 通过帖子 ID 打开查看器：已加载就直接显示，否则按 ID 获取后作为临时帖子查看。 */
-export async function openPostInViewer(state: AppState, postId: string): Promise<boolean> {
+interface HistoryPreview {
+  current: () => boolean;
+  signal?: AbortSignal;
+  message: (text: string) => void;
+  ready: (post: Post) => boolean | void;
+}
+
+export async function openPostInViewer(state: AppState, postId: string, preview?: HistoryPreview): Promise<boolean> {
   const id = postId.trim();
   if (!id) return false;
+  const message = preview?.message ?? showSnackbar;
+  const present = (post: Post) => {
+    if (preview?.ready(post) === false) return false;
+    showExternalViewerPost(state, post);
+    return true;
+  };
   const loadedIndex = state.posts.findIndex((post) => post.id === id);
   if (loadedIndex >= 0) {
+    if (preview && state.posts[loadedIndex].available === false) {
+      message('未找到该图片，可能已被删除。');
+      return false;
+    }
+    if (preview) return present(state.posts[loadedIndex]);
     showViewer(state, loadedIndex);
     return true;
   }
   const adapter = state.adapter;
   if (!adapter.getPost) {
-    showSnackbar('加载失败');
+    message('加载失败');
     return false;
   }
   const token = ++viewerPostRequest;
-  showSnackbar('正在加载图片');
+  message('正在加载图片');
+  let post;
   try {
-    const post = await adapter.getPost(id);
-    if (token !== viewerPostRequest) return false;
-    if (!post || !post.available) {
-      showSnackbar('未找到该图片，可能已被删除。');
-      return false;
-    }
-    showExternalViewerPost(state, post);
-    return true;
+    post = preview?.signal ? await adapter.getPost(id, preview.signal) : await adapter.getPost(id);
   } catch (error) {
-    if (token !== viewerPostRequest) return false;
-    showSnackbar(getPostLoadError(error).message);
+    if (token !== viewerPostRequest || (preview && !preview.current())) return false;
+    message(getPostLoadError(error).message);
     return false;
   }
+  if (token !== viewerPostRequest || (preview && !preview.current())) return false;
+  if (!post || !post.available) {
+    message('未找到该图片，可能已被删除。');
+    return false;
+  }
+  return present(post);
 }
 
 export function showExternalViewerPost(state: AppState, post: Post): void {
+  const entering = !state.viewerPost;
   viewerPostRequest += 1;
   state.viewerIndex = -1;
   state.viewerPost = post;
-  presentViewerPost(state, post, false);
+  presentViewerPost(state, post, !!state.downloadPreview);
+  if (state.downloadPreview && entering) byId('dmh-history-return')?.focus({ preventScroll: true });
 }
 
 function presentViewerPost(state: AppState, post: Post, notifyHistory: boolean): void {
@@ -167,6 +187,7 @@ function presentViewerPost(state: AppState, post: Post, notifyHistory: boolean):
   updateZoomMode(state);
   updateViewerChromeVisibility(state);
   viewer.classList.add('dmh-open');
+  viewer.classList.toggle('dmh-history-preview', !!state.downloadPreview);
   viewer.setAttribute('aria-hidden', 'false');
   document.documentElement.classList.add('dmh-no-scroll');
   refreshViewerPreload(state);
@@ -196,6 +217,8 @@ export function refreshViewerPreload(state: AppState): void {
 
 export function closeViewer(state: AppState): void {
   viewerPostRequest += 1;
+  const fromHistory = !!state.downloadPreview;
+  state.downloadPreview = undefined;
   state.viewerPost = null;
   const viewer = byId('dmh-viewer');
   const img = byId<HTMLImageElement>('dmh-viewer-img');
@@ -218,7 +241,7 @@ export function closeViewer(state: AppState): void {
   if (!byId('dmh-settings-panel')?.classList.contains('dmh-open')) {
     document.documentElement.classList.remove('dmh-no-scroll');
   }
-  state.downloadSelection?.restorePreviewFocus();
+  if (!fromHistory) state.downloadSelection?.restorePreviewFocus();
 }
 
 export async function showAdjacentViewerPost(state: AppState, direction: 1 | -1): Promise<void> {
@@ -395,6 +418,7 @@ export function onViewerKeydown(state: AppState, event: KeyboardEvent): void {
   if (event.defaultPrevented) return;
   if (
     event.key === 'Escape' &&
+    !state.downloadPreview &&
     state.viewerTagsOpen &&
     !state.viewerChromeHidden &&
     !byId('dmh-viewer-tags')?.hidden
@@ -881,6 +905,9 @@ function renderViewerInfo(state: AppState, post: Post): string {
     `<a class="dmh-info-pill dmh-pill-id" href="${escapeAttr(state.adapter.getPostUrl(post.id, state.tags))}" target="_blank" rel="noreferrer">#${escapeHtml(post.id)}</a>`,
   ];
   const labels = { artist: '作者', copyright: '版权', character: '角色' };
+  if (state.downloadPreview) {
+    pills.unshift(`<button type="button" id="dmh-history-return" class="dmh-info-pill dmh-pill-id">← ${textMarkup('返回下载记录')}</button>`);
+  }
   for (const type of ['artist', 'copyright', 'character'] as const) {
     for (const tag of post.tagGroups[type]) {
       const translated = state.translations.translate(tag);
@@ -915,7 +942,11 @@ export function refreshViewerTags(state: AppState): void {
   setViewerTagsOpen(state, state.viewerTagsOpen);
   if (post) {
     const info = byId('dmh-viewer-info');
-    if (info) info.innerHTML = renderViewerInfo(state, post);
+    if (info) {
+      const focused = document.activeElement?.id === 'dmh-history-return';
+      info.innerHTML = renderViewerInfo(state, post);
+      if (focused) byId('dmh-history-return')?.focus({ preventScroll: true });
+    }
   }
   list.innerHTML = tags
     .map((tag) => {

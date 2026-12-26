@@ -1,7 +1,7 @@
 import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
 import { DIRECTORY_RESTORE_ERROR, DirectoryAccessError, downloads } from '../core/downloads';
-import { buildDownloadFilename, openPostInViewer, showSnackbar } from '../core/viewer';
+import { buildDownloadFilename, openPostInViewer, showExternalViewerPost, showSnackbar } from '../core/viewer';
 import { createDownloadSelection } from './downloadSelection';
 import { canSelectDownload, DownloadScope } from '../core/downloadScope';
 import { escapeHtml } from '../utils/escape';
@@ -148,13 +148,22 @@ export function bindDownloadPanel(state: AppState): void {
   let preparingBatch = false;
   const updateToolbar = bindDownloadToolbar(opener, dialog);
   const tasks = bindDownloadTasks(id => state.adapter.getPostUrl(id));
-  const history = bindDownloadHistory(id => state.adapter.getPostUrl(id));
+  const historyMessage = get('dmh-history-message');
+  let previewRequest: AbortController | undefined;
+  const cancelPending = () => {
+    previewRequest?.abort();
+    previewRequest = undefined;
+    if (historyMessage) localizeText(historyMessage, '');
+    state.resumeDownloadPreview = undefined;
+  };
+  const history = bindDownloadHistory(id => state.adapter.getPostUrl(id), cancelPending);
   type DownloadTab = 'manager' | 'history' | 'settings';
   let activeTab: DownloadTab = 'manager';
   const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
   const panes = Array.from(dialog.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
   const content = get('dmh-download-content');
   const selectTab = (name: DownloadTab, focus = false) => {
+    if (name !== 'history') cancelPending();
     if (name !== activeTab && content) content.scrollTop = 0;
     activeTab = name;
     for (const tab of tabs) {
@@ -347,6 +356,11 @@ export function bindDownloadPanel(state: AppState): void {
     if (activeTab === 'history') history.render();
   };
   state.onDownloadPostsChanged = () => { if (dialog.open) render(); };
+  state.openDownloadHistory = () => {
+    selectTab('history');
+    if (!dialog.open) dialog.showModal();
+    render();
+  };
   opener.addEventListener('click', () => {
     if (downloads.batch.running || downloads.getDownloadTasks(0).active.length) {
       selectTab('manager');
@@ -358,12 +372,14 @@ export function bindDownloadPanel(state: AppState): void {
   });
   get('dmh-download-manager-close')?.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    cancelPending();
     directory.render(false, preparingBatch || downloads.batch.running);
     if (confirm?.open) confirm.close();
     loadedScope.clear();
     tasks?.clear();
     countedPosts = undefined;
-    opener.focus();
+    if (!state.downloadPreview) opener.focus();
   });
   dialog.addEventListener('keydown', event => event.stopPropagation());
   get('dmh-select-downloads')?.addEventListener('click', () => {
@@ -483,8 +499,51 @@ export function bindDownloadPanel(state: AppState): void {
     const postId = link.dataset.dmhOpenPost || '';
     if (!postId) return;
     event.preventDefault();
-    dialog.close();
-    void openPostInViewer(state, postId);
+    cancelPending();
+    // 在请求帖子之前核对旧 DOM 中的 ID，避免向已移除的记录发出请求。
+    const capture = (id: string) => {
+      const origin = history.capture(id);
+      if (!origin && historyMessage) localizeText(historyMessage, '该记录已不在当前列表中。');
+      return origin;
+    };
+    const initial = capture(postId);
+    if (!initial) return;
+    const request = new AbortController();
+    previewRequest = request;
+    const current = () => request === previewRequest && dialog.open && activeTab === 'history';
+    const enter = (post: Post, origin = capture(post.id)) => {
+      if (!origin) return false;
+      cancelPending();
+      const scroll = content?.scrollTop ?? 0;
+      const chromeHidden = state.viewerChromeHidden;
+      state.viewerChromeHidden = false;
+      state.downloadPreview = {
+        restore() {
+          state.viewerChromeHidden = chromeHidden;
+          state.openDownloadHistory?.();
+          if (content) content.scrollTop = scroll;
+          const last = post;
+          origin.restore(last.id, origin.index);
+          if (!downloads.has(last.id)) return;
+          state.resumeDownloadPreview = id => {
+            if (id !== last.id || !dialog.open || activeTab !== 'history') return false;
+            if (!enter(last)) return false;
+            showExternalViewerPost(state, last);
+            return true;
+          };
+        },
+      };
+      dialog.close();
+      return true;
+    };
+    void openPostInViewer(state, postId, {
+      current,
+      signal: request.signal,
+      message(text) { if (historyMessage) localizeText(historyMessage, text); },
+      ready: post => enter(post, initial),
+    }).finally(() => {
+      if (previewRequest === request) previewRequest = undefined;
+    });
   });
   failureMore?.addEventListener('click', () => { failureLimit += FAILURE_PAGE_SIZE; failuresDirty = true; render(); });
   failureList?.addEventListener('click', event => {
