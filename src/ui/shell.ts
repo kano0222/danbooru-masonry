@@ -10,6 +10,15 @@ import { renderViewerLayoutSettings } from './viewerLayout';
 
 import { getBlacklistRuleSources } from '../core/blacklist';
 
+const templateTokens = {
+  original: '原文件名，不含后缀',
+  artist: 'Danbooru 作者标签',
+  username: '来源 URL 可解析到的用户名，缺失时回退到作者标签',
+  userid: '来源 URL 可解析到的用户 ID',
+  id: '来源作品 ID，缺失时回退到 Danbooru ID',
+  postid: 'Danbooru ID',
+};
+
 export function renderBlacklistRuleRows(text: string): string {
   const rules = getBlacklistRuleSources(text);
   if (!rules.length) return `<div class="dmh-blacklist-empty" data-i18n="尚无规则">${t("尚无规则")}</div>`;
@@ -45,13 +54,14 @@ export function renderShell(state: AppState): void {
   const themeToggleLabel = getThemeToggleLabel(state.themeMode);
   const downloadFilenameTemplateInputs = DOWNLOAD_FILENAME_TEMPLATE_OPTIONS.map(
     (option) => `
-              <label class="dmh-download-template-row" for="dmh-download-template-${option.key}">
+              <div class="dmh-download-template-row">
                 <span class="dmh-download-template-heading">
-                  <span class="dmh-download-template-label" data-i18n="${option.label}">${t(option.label)}</span>
-                  <span class="dmh-setting-help dmh-download-preview" id="dmh-download-preview-${option.key}"></span>
+                  <label for="dmh-download-template-${option.key}" id="dmh-source-${option.key}" class="dmh-download-template-label" data-i18n="${option.label}">${t(option.label)}</label>
+                  <button class="dmh-reset-source" id="dmh-reset-${option.key}" type="button" aria-describedby="dmh-source-${option.key}">${textMarkup('重置')}</button>
                 </span>
-                <input class="dmh-download-template-input" id="dmh-download-template-${option.key}" type="text" data-download-template="${option.key}" value="${escapeAttr(state.downloadFilenameTemplates[option.key])}" aria-describedby="dmh-download-preview-${option.key}">
-              </label>`,
+                <input class="dmh-download-template-input" id="dmh-download-template-${option.key}" type="text" spellcheck="false" autocomplete="off" data-download-template="${option.key}" value="${escapeAttr(state.downloadFilenameTemplates[option.key])}" aria-describedby="dmh-download-preview-${option.key}">
+                <span class="dmh-setting-help dmh-download-preview" id="dmh-download-preview-${option.key}"></span>
+              </div>`,
   ).join('');
   document.body.innerHTML = `
     <div id="dmh-app" lang="${getLanguage()}" data-card-size="${cardSize}" data-show-thumbnail-info="${state.showThumbnailInfo}" data-show-thumbnail-buttons="${state.showThumbnailButtons}">
@@ -298,31 +308,27 @@ ${cardSizeOptions}
           <h2 id="dmh-download-editor-title" data-i18n="下载文件名模板">${t("下载文件名模板")}</h2>
           <button class="dmh-settings-close" id="dmh-download-editor-close" type="button" ${attributeMarkup("aria-label", "关闭下载文件名模板")} autofocus>${icons.close}</button>
         </div>
-        <div class="dmh-settings-editor-content">
-          <section class="dmh-setting-section">
-            <div class="dmh-setting-stack">
-              <div class="dmh-download-template-list">
-${downloadFilenameTemplateInputs}
-              </div>
-              <div class="dmh-template-help">
-                <div><code>{original}</code> ${textMarkup("原文件名，不含后缀")}</div>
-                <div><code>{artist}</code> ${textMarkup("Danbooru 作者标签")}</div>
-                <div><code>{username}</code> ${textMarkup("来源 URL 可解析到的用户名，缺失时回退到作者标签")}</div>
-                <div><code>{userid}</code> ${textMarkup("来源 URL 可解析到的用户 ID")}</div>
-                <div><code>{id}</code> ${textMarkup("来源作品 ID，缺失时回退到 Danbooru ID")}</div>
-                <div><code>{postid}</code> Danbooru ID</div>
-                <div data-i18n="关闭窗口或取消会放弃未保存修改。">${t("关闭窗口或取消会放弃未保存修改。")}</div>
-              </div>
-              <div class="dmh-download-template-actions">
-                <span class="dmh-download-template-status" id="dmh-download-template-status" role="status" aria-live="polite"></span>
-                <div class="dmh-download-template-buttons">
-                  <button class="dmh-template-reset" id="dmh-download-template-reset" type="button" data-i18n="恢复默认">${t("恢复默认")}</button>
-                  <button class="dmh-template-reset" id="dmh-download-cancel" type="button" data-i18n="取消">${t("取消")}</button>
-                  <button class="dmh-blacklist-save" id="dmh-download-save" type="button" data-i18n="保存">${t("保存")}</button>
-                </div>
-              </div>
-            </div>
-          </section>
+        <div class="dmh-template-tools">
+          <div class="dmh-setting-help" id="dmh-template-target">${textMarkup('先选择模板，再点击占位符插入。')}</div>
+          <div class="dmh-template-tokens" id="dmh-template-tokens">
+            ${Object.entries(templateTokens).map(([key, help]) => `<button type="button" data-token="${key}" ${attributeMarkup('title', help)} disabled>{${key}}</button>`).join('')}
+          </div>
+        </div>
+        <div class="dmh-settings-editor-content" id="dmh-template-content">
+          <details class="dmh-template-help" id="dmh-template-help">
+            <summary>${textMarkup('占位符说明')}</summary>
+            ${Object.entries(templateTokens).map(([key, help]) => `<div><code>{${key}}</code> ${textMarkup(help)}</div>`).join('')}
+            <div>${textMarkup('文件后缀会自动添加。')} ${textMarkup('关闭窗口或取消会放弃未保存修改。')}</div>
+          </details>
+          <div class="dmh-download-template-list">${downloadFilenameTemplateInputs}</div>
+        </div>
+        <div class="dmh-download-template-actions">
+          <span class="dmh-download-template-status" id="dmh-download-template-status" role="status" aria-live="polite"></span>
+          <div class="dmh-download-template-buttons">
+            <button class="dmh-template-reset" id="dmh-download-template-reset" type="button">${textMarkup('全部重置')}</button>
+            <button class="dmh-template-reset" id="dmh-download-cancel" type="button">${textMarkup('取消')}</button>
+            <button class="dmh-blacklist-save" id="dmh-download-save" type="button" title="Ctrl / ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">${textMarkup('保存')}</button>
+          </div>
         </div>
       </dialog>
       <div class="dmh-viewer" id="dmh-viewer" aria-hidden="true">

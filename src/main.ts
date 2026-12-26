@@ -510,12 +510,6 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     byId<HTMLDialogElement>('dmh-download-editor')?.close(),
   );
   byId('dmh-download-save')?.addEventListener('click', () => saveDownloadTemplateDraft(state));
-  document.querySelectorAll<HTMLInputElement>('input[data-download-template]').forEach((input) => {
-    input.addEventListener('input', () => {
-      updateDownloadTemplatePreview(input);
-      setText('dmh-download-template-status', '尚未保存');
-    });
-  });
   byId<HTMLInputElement>('dmh-viewer-use-original')?.addEventListener('change', (event) => {
     setViewerUseOriginal(state, (event.currentTarget as HTMLInputElement).checked);
   });
@@ -1308,6 +1302,41 @@ function exitMasonry(): void {
   location.assign(url.toString());
 }
 
+function bindTemplateTools(dialog: HTMLDialogElement): void {
+  const tokens = document.querySelectorAll<HTMLButtonElement>('#dmh-template-tokens [data-token]');
+  let target: HTMLInputElement | undefined;
+  const select = (input?: HTMLInputElement) => {
+    if (target === input) return;
+    target = input;
+    const source = DOWNLOAD_FILENAME_TEMPLATE_OPTIONS.find(option => option.key === input?.dataset.downloadTemplate);
+    setText('dmh-template-target', source ? `插入到 ${t(source.label)} 模板` : '先选择模板，再点击占位符插入。');
+    tokens.forEach(button => { button.disabled = !input; });
+  };
+  const changed = (input: HTMLInputElement) => {
+    updateDownloadTemplatePreview(input);
+    setText('dmh-download-template-status', '尚未保存');
+  };
+  for (const { key, template } of DOWNLOAD_FILENAME_TEMPLATE_OPTIONS) {
+    const input = byId<HTMLInputElement>('dmh-download-template-' + key);
+    if (!input) continue;
+    input.addEventListener('focus', () => select(input));
+    input.addEventListener('input', () => changed(input));
+    byId('dmh-reset-' + key)?.addEventListener('click', () => {
+      input.value = template;
+      changed(input);
+      input.focus();
+    });
+  }
+  tokens.forEach(button => button.addEventListener('click', () => {
+    if (!target) return;
+    target.setRangeText(`{${button.dataset.token}}`, target.selectionStart ?? target.value.length,
+      target.selectionEnd ?? target.value.length, 'end');
+    target.focus();
+    changed(target);
+  }));
+  dialog.addEventListener('close', () => select());
+}
+
 function resetDownloadFilenameTemplates(): void {
   fillDownloadTemplateDraft(DEFAULT_DOWNLOAD_FILENAME_TEMPLATES);
   setText('dmh-download-template-status', '草稿已恢复默认，保存后生效');
@@ -1367,9 +1396,11 @@ function bindSettingsEditors(state: AppState): void {
       pressedOnBackdrop = event.button === 0 && isBackdrop(event);
     });
     dialog.addEventListener('pointercancel', () => { pressedOnBackdrop = false; });
-    button.addEventListener('click', async () => {
+    let opener = button;
+    const openEditor = async (trigger: HTMLButtonElement) => {
       pressedOnBackdrop = false;
       if (!dialog.open) {
+        opener = trigger;
         if (name === 'blacklist' && !state.blacklistAvailable && currentUserId()) {
           button.disabled = true;
           try {
@@ -1383,10 +1414,18 @@ function bindSettingsEditors(state: AppState): void {
         if (name === 'download') {
           fillDownloadTemplateDraft(state.downloadFilenameTemplates);
           setText('dmh-download-template-status', '');
+          const content = byId('dmh-template-content');
+          if (content) content.scrollTop = 0;
         }
         dialog.showModal();
       }
-    });
+    };
+    button.addEventListener('click', () => openEditor(button));
+    if (name === 'download') {
+      bindTemplateTools(dialog);
+      const shortcut = byId<HTMLButtonElement>('dmh-download-settings-templates');
+      shortcut?.addEventListener('click', () => openEditor(shortcut));
+    }
     const closeEditor = () => {
       if (name === 'blacklist' && state.blacklistSaving) return;
       dialog.close();
@@ -1402,11 +1441,15 @@ function bindSettingsEditors(state: AppState): void {
       pressedOnBackdrop = false;
       if (name === 'download') fillDownloadTemplateDraft(state.downloadFilenameTemplates);
       if (name === 'blacklist') restoreBlacklistDraft(state);
-      button.focus();
+      opener.focus({ preventScroll: true });
     });
     dialog.addEventListener('keydown', (event) => {
       // Keep viewer shortcuts out of the modal, including arrows in text fields.
       event.stopPropagation();
+      if (name === 'download' && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+        event.preventDefault();
+        if (!event.repeat) saveDownloadTemplateDraft(state);
+      }
     });
     dialog.addEventListener('click', (event) => {
       const shouldClose = pressedOnBackdrop && isBackdrop(event);

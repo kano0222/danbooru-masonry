@@ -1276,6 +1276,53 @@ describe('download template drafts', () => {
     nodes.get('dmh-download-editor-open')!.handlers.get('click')!.forEach(fn => fn({}));
     return nodes.get('dmh-download-template-pixiv')!;
   }
+  it('returns focus to the download settings shortcut and discards a canceled draft', async () => {
+    const input = await setupDraft();
+    const editor = nodes.get('dmh-download-editor')!;
+    const shortcut = nodes.get('dmh-download-settings-templates')!;
+    editor.handlers.get('close')!.forEach(fn => fn({}));
+    shortcut.handlers.get('click')!.forEach(fn => fn({}));
+    expect(editor.showModal).toHaveBeenCalledTimes(2);
+    input.value = 'temporary';
+    editor.handlers.get('close')!.forEach(fn => fn({}));
+    expect(input.value).toBe(renderedState().downloadFilenameTemplates.pixiv);
+    expect(shortcut.focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it('resets only one source and saves the draft with Ctrl+Enter outside IME composition', async () => {
+    const save = vi.fn();
+    vi.stubGlobal('GM_setValue', save);
+    const input = await setupDraft();
+    const other = nodes.get('dmh-download-template-twitter')!;
+    other.value = 'keep_{id}';
+    input.value = 'temporary';
+    nodes.get('dmh-reset-pixiv')!.handlers.get('click')!.forEach(fn => fn({}));
+    expect(input.value).toBe('pixiv[{artist}]_{original}');
+    expect(other.value).toBe('keep_{id}');
+    const press = (isComposing: boolean) => nodes.get('dmh-download-editor')!.handlers.get('keydown')!
+      .forEach(fn => fn({ key: 'Enter', ctrlKey: true, isComposing, preventDefault: vi.fn(), stopPropagation: vi.fn() }));
+    press(true);
+    expect(save).not.toHaveBeenCalled();
+    press(false);
+    expect(save).toHaveBeenCalledExactlyOnceWith('danbooru-masonry.downloadFilenameTemplates', expect.objectContaining({ twitter: 'keep_{id}' }));
+  });
+
+  it('inserts a placeholder at the selected range of the last focused template', async () => {
+    const token = node();
+    token.dataset.token = 'postid';
+    vi.stubGlobal('document', { ...document, querySelectorAll: (selector: string) =>
+      selector === '#dmh-template-tokens [data-token]' ? [token] : [] });
+    const input = await setupDraft();
+    const setRangeText = vi.fn();
+    Object.assign(input, { value: 'a123b', selectionStart: 1, selectionEnd: 4, setRangeText });
+    input.handlers.get('focus')!.forEach(fn => fn({}));
+    token.handlers.get('click')!.forEach(fn => fn({}));
+    expect(setRangeText).toHaveBeenCalledWith('{postid}', 1, 4, 'end');
+    expect(input.focus).toHaveBeenCalled();
+    nodes.get('dmh-download-editor')!.handlers.get('close')!.forEach(fn => fn({}));
+    expect(token.disabled).toBe(true);
+  });
+
   it('saves fields together and keeps empty drafts out of storage', async () => {
     const save = vi.fn(); vi.stubGlobal('GM_setValue', save);
     const input = await setupDraft();

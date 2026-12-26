@@ -102,6 +102,13 @@ export function renderDownloadPanel(state?: AppState): string {
             <button class="dmh-template-reset" id="dmh-browser-directory" type="button">${textMarkup('使用浏览器下载目录')}</button>
           </div>
         </section>
+        <button class="dmh-setting-editor-button" id="dmh-download-settings-templates" type="button" aria-haspopup="dialog" aria-controls="dmh-download-editor">
+          <span class="dmh-setting-copy">
+            <span>${textMarkup('下载文件名模板')}</span>
+            <span class="dmh-setting-help">${textMarkup('按图片来源自定义下载文件名')}</span>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
         <section class="dmh-settings-group" id="dmh-download-ugoira" aria-labelledby="dmh-download-ugoira-title">
           <h3 class="dmh-settings-group-title" id="dmh-download-ugoira-title">${textMarkup('动图下载')}</h3>
           ${state ? `<div class="dmh-ugoira-settings">${renderUgoiraSettings(state.ugoiraConvert)}</div>` : ''}

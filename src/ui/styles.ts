@@ -532,11 +532,23 @@ export function installStyles(): void {
     .dmh-setting-switch input:checked + .dmh-setting-switch-track { background: var(--dmh-accent); }
     .dmh-setting-switch input:checked + .dmh-setting-switch-track::after { transform: translateX(20px); }
     .dmh-setting-switch input:focus-visible + .dmh-setting-switch-track { box-shadow: 0 0 0 3px var(--dmh-focus-glow); }
-    .dmh-download-template-list { display: flex; flex-direction: column; gap: 10px; }
+    .dmh-template-tools { padding: 10px 20px; border-bottom: 1px solid var(--dmh-border-subtle); }
+    .dmh-template-tokens { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    #dmh-app .dmh-template-tokens button, #dmh-app .dmh-reset-source { color: var(--dmh-accent); cursor: pointer; box-shadow: none; }
+    #dmh-app .dmh-template-tokens button { min-height: 28px; padding: 3px 7px; border: 1px solid var(--dmh-border); border-radius: 6px; background: var(--dmh-surface-muted); font: 600 12px Consolas, monospace; }
+    #dmh-app .dmh-template-tokens button:disabled { cursor: default; color: var(--dmh-text-muted); }
+    #dmh-app .dmh-template-tokens button:hover:enabled { border-color: var(--dmh-accent); }
+    #dmh-app .dmh-reset-source { border: 0; padding: 2px 0; background: transparent; font: 500 12px system-ui, sans-serif; }
+    #dmh-app .dmh-reset-source:hover { text-decoration: underline; }
+    #dmh-template-content { padding-block: 12px 16px; scroll-padding-block: 32px 58px; }
+    .dmh-download-template-row:focus-within .dmh-download-template-label { color: var(--dmh-accent); }
+    .dmh-template-help summary { cursor: pointer; font-weight: 600; }
+    .dmh-download-template-list { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
     .dmh-download-template-row { display: flex; flex-direction: column; gap: 5px; }
     .dmh-download-template-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
     .dmh-download-template-heading .dmh-download-template-label { flex: 0 0 auto; }
-    .dmh-download-preview { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+    .dmh-download-preview { min-width: 0; overflow-wrap: anywhere; }
+    .dmh-download-template-input:invalid + .dmh-download-preview { color: var(--dmh-danger); }
 
     .dmh-download-template-label { color: var(--dmh-text-muted); font-size: 12px; font-weight: 700; line-height: 1.2; }
     .dmh-download-template-input { width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--dmh-border); border-radius: 6px; background: var(--dmh-surface); color: var(--dmh-text-strong); font: 600 12px Consolas, "Courier New", monospace; outline: 0; }
@@ -548,6 +560,19 @@ export function installStyles(): void {
     .dmh-download-template-actions > [role="status"], .dmh-blacklist-actions > [role="status"] { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .dmh-download-template-status { min-width: 0; color: var(--dmh-text-muted); font-size: 12px; line-height: 1.35; }
     .dmh-download-template-buttons, .dmh-blacklist-buttons { display: flex; flex-shrink: 0; justify-content: flex-end; align-items: center; gap: 8px; }
+    .dmh-download-template-actions { flex: none; flex-wrap: wrap; border-top: 1px solid var(--dmh-border-subtle); padding: 12px 20px; }
+    .dmh-download-template-buttons { margin-left: auto; }
+    @media (max-width: 510px) {
+      #dmh-template-content, .dmh-template-tools, .dmh-download-template-actions { padding-inline: 12px; }
+      .dmh-download-template-actions { gap: 6px; }
+      .dmh-download-template-actions > [role="status"] { flex-basis: 100%; }
+      .dmh-download-template-status:empty { display: none; }
+      #dmh-app .dmh-download-template-buttons button { padding-inline: 8px; }
+    }
+    @media (max-height: 420px) {
+      #dmh-app #dmh-download-editor { overflow-y: auto; }
+      #dmh-template-content { flex: none; overflow: visible; }
+    }
 
 
     #dmh-app .dmh-template-reset { min-height: 32px; padding: 0 12px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: none; }
