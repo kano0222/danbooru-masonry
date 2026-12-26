@@ -22,6 +22,9 @@ export function describeDownloadProgress(progress: DownloadProgress) {
   const type = formatName(format);
   const caption = [type, percent === undefined ? '' : `${percent}%`].filter(Boolean).join(' ');
   switch (phase) {
+    case 'waitingZip': return '等待打包';
+    case 'packed': return '等待压缩包保存';
+    case 'packing': return loaded === undefined ? '正在打包' : `写入 ZIP · ${bytes(loaded || 0)}`;
     case 'canceling': return '正在取消…';
     case 'preparing': return '下载中...';
     case 'authorizing': return '等待授权…';
@@ -38,13 +41,18 @@ export function describeDownloadProgress(progress: DownloadProgress) {
 }
 
 export function updateDownloadButton(button: HTMLElement, postId: string): void {
-  const loading = downloads.isDownloading(postId);
+  const archive = downloads.archiveProgress(postId);
+  const loading = !!archive || downloads.isDownloading(postId);
   const downloaded = !loading && downloads.has(postId);
   const failed = !downloaded && !loading && downloads.failures.has(postId);
   const iconState = downloaded ? 'downloaded' : loading ? 'loading' : failed ? 'failed' : 'idle';
-  const progress = loading ? downloads.getDownloadProgress(postId, true) : undefined;
+  const progress = archive ?? (loading ? downloads.getDownloadProgress(postId, true) : undefined);
   const label = progress ? describeDownloadProgress(progress) : failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '已下载，点击重新下载' : '下载原图';
   const data = button.dataset;
+  if (!!archive !== (data.archiveBusy === 'true')) {
+    data.archiveBusy = String(!!archive);
+    button.setAttribute('aria-disabled', String(!!archive));
+  }
   const previous = data.downloadIconState;
   if (data.downloadPostId === postId && previous === iconState &&
       data.downloadPhase === progress?.phase && data.downloadLabel === label) return;

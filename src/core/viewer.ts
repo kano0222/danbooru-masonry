@@ -364,6 +364,11 @@ export function downloadPost(
   filenameTemplates: DownloadFilenameTemplates = DEFAULT_DOWNLOAD_FILENAME_TEMPLATES,
 ): void {
   if (!post || !isHttpUrl(post.fileUrl || post.viewerUrl)) return;
+  const archive = downloads.archiveProgress(post.id);
+  if (archive) {
+    showSnackbar(archive.phase === 'packed' ? '等待压缩包保存' : archive.phase === 'waitingZip' ? '等待打包' : '正在打包');
+    return;
+  }
   if (downloads.isDownloading(post.id)) return;
   const alreadyDownloaded = downloads.has(post.id);
   const name = buildDownloadFilename(post, filenameTemplates);

@@ -1,3 +1,4 @@
+import { ArchiveLimitError, archiveName, DownloadArchive, DIRECTORY_ZIP_LIMIT } from './downloadArchive';
 import type { Post } from '../adapters/types';
 import { DownloadTracker, transferProgress, type DownloadProgress, type ReportProgress } from './downloadProgress';
 import { isHttpUrl } from '../utils/url';
@@ -12,6 +13,7 @@ declare const unsafeWindow: { showDirectoryPicker?: ShowDirectoryPicker } | unde
  * 一条下载历史记录。只在文件成功落盘（GM_download onload 或 FSA 写入 close 成功）后写入。
  */
 export interface DownloadRecord {
+  archive?: string;
   id: string;
   filename: string;
   url: string;
@@ -28,6 +30,7 @@ export interface DownloadFailure {
   filename: string;
   message: string;
   failedAt: number;
+  retrySaved?: boolean;
 }
 
 /** 批量下载进度。`running` 表示队列是否仍在执行。 */
@@ -61,8 +64,8 @@ export interface DownloadHistoryStore {
   get?(id: string): Promise<DownloadRecord | null>;
   add(record: DownloadRecord): Promise<void | number>;
   replaceAll(records: DownloadRecord[]): Promise<void | number>;
-  /** 在同一事务中检查冲突并只补充缺失的记录。 */
-  merge?(records: DownloadRecord[]): Promise<void | (HistorySnapshot & { added: number })>;
+  /** 导入只补缺失项。ZIP 成功后在同一事务中更新包内帖子。 */
+  merge?(records: DownloadRecord[], overwrite?: boolean): Promise<void | (HistorySnapshot & { added: number })>;
   clear(): Promise<void | number>;
   loadDirectoryHandle(): Promise<FsaDirectoryHandle | null>;
   saveDirectoryHandle(handle: FsaDirectoryHandle | null): Promise<void>;
@@ -78,7 +81,8 @@ export interface FsaWritableStream {
 export interface FsaFileHandle {
   readonly kind?: string;
   readonly name: string;
-  createWritable(): Promise<FsaWritableStream>;
+  getFile?(): Promise<{ size: number; lastModified?: number }>;
+  createWritable(options?: { mode: 'exclusive' }): Promise<FsaWritableStream>;
 }
 
 export interface FsaDirectoryHandle {
@@ -172,14 +176,16 @@ function withTimeout<T>(
 
 // 下载请求按“无进度时长”判定超时：每次进度回调都会重置计时器，持续有进展就不会被中断。
 function runGmRequest<T>(
-  start: (resolve: (value: T) => void, reject: (error: Error) => void, touch: () => boolean) => unknown,
+  start: (resolve: (value: T) => void, reject: (error: Error) => void, touch: () => boolean, stop: (error: Error) => void) => unknown,
   signal?: AbortSignal,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let handle: unknown;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
+    let pendingAbort = false;
     const abortRequest = () => {
+      pendingAbort = true;
       try {
         (handle as { abort?: () => void } | undefined)?.abort?.();
       } catch {
@@ -218,7 +224,10 @@ function runGmRequest<T>(
         (value) => finish(() => resolve(value)),
         (error) => finish(() => reject(error)),
         touch,
+        error => finish(() => { reject(error); abortRequest(); }),
       );
+      // Some GM implementations report progress before returning the handle.
+      if (pendingAbort) abortRequest();
     } catch (error) {
       finish(() => reject(error instanceof Error ? error : new Error(String(error))));
     }
@@ -237,7 +246,7 @@ type DownloadChange =
   | { directoryPermission: 'granted' | 'denied' | 'unknown' }
   | { postId: string; history?: boolean; record?: DownloadRecord; progressOnly?: boolean; queue?: true }
   | { history: true }
-  | { queue: true }
+  | { queue: true; archiveButtons?: boolean }
   | undefined;
 const HISTORY_CHANNEL = 'danbooru-masonry.downloads';
 const DB_NAME = 'danbooru-masonry';
@@ -353,20 +362,22 @@ class IndexedDbDownloadStore implements DownloadHistoryStore {
     });
   }
 
-  async merge(records: DownloadRecord[]): Promise<HistorySnapshot & { added: number }> {
+  async merge(records: DownloadRecord[], overwrite = false): Promise<HistorySnapshot & { added: number }> {
     const merged: DownloadRecord[] = [];
     let added = 0;
     const version = await this.write(store => {
       const all = store.getAll();
       all.onsuccess = () => {
         const known = new Set<string>();
+        const replaced = overwrite ? new Set(records.map(r => r.id)) : undefined;
         for (const record of normalizeHistory(all.result)) {
+          if (replaced?.has(record.id)) continue;
           merged.push(record);
           known.add(record.id);
         }
         for (const record of records) {
           if (known.has(record.id)) continue;
-          store.add(record);
+          store.put(record);
           merged.push(record);
           known.add(record.id);
           added++;
@@ -511,7 +522,7 @@ export class DownloadManager {
   private pruneFailures(): void {
     if (this.failures.size === 0) return;
     for (const id of [...this.failures.keys()]) {
-      if (this.recordIds.has(id)) this.removeFailure(id, 'completed');
+      if (this.recordIds.has(id) && !this.failures.get(id)?.retrySaved) this.removeFailure(id, 'completed');
     }
   }
 
@@ -563,9 +574,12 @@ export class DownloadManager {
     return tasks;
   }
 
+  archiveUnsaved = 0;
+
   get batchProcessed(): number {
     const { completed, skipped, failed, ignored, canceled } = this.batch;
-    return completed + skipped + failed + ignored + canceled;
+    const processed = completed + skipped + failed + ignored + canceled + this.archiveUnsaved;
+    return this.archive ? Math.min(this.batch.total - 1, processed + this.archive.packed) : processed;
   }
 
   getDownloadTask(id: string) {
@@ -641,7 +655,7 @@ export class DownloadManager {
 
   isQueued(id: string): boolean {
     const key = normalizeId(id);
-    return !!key && this.queuedIds.has(key) && !this.inFlight.has(key);
+    return this.archiveIds.has(key) || !!key && this.queuedIds.has(key) && !this.inFlight.has(key);
   }
 
   isDownloading(id: string): boolean {
@@ -743,6 +757,7 @@ export class DownloadManager {
   ): Promise<'downloaded' | 'skipped'> {
     const id = normalizeId(post?.id);
     if (!id) return Promise.reject(new Error('帖子缺少 ID，无法下载。'));
+    if (this.archiveIds.has(id)) return Promise.resolve('skipped');
     const existing = this.inFlight.get(id);
     if (existing) return existing;
     if (this.has(id) && !options.force) {
@@ -787,7 +802,7 @@ export class DownloadManager {
     const key = normalizeId(id);
     const failure = key ? this.failures.get(key) : undefined;
     if (!failure) return Promise.reject(new Error('没有可重试的下载失败。'));
-    return this.download(failure.post, failure.filename);
+    return this.download(failure.post, failure.filename, { force: failure.retrySaved });
   }
 
   /** 串行执行批量下载。单项失败继续执行，不中断整个队列。 */
@@ -795,6 +810,7 @@ export class DownloadManager {
     if (this.directoryRestoreFailed) await this.ready();
     if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
     if (this.batch.running) throw new Error('已有一个批量下载任务正在进行。');
+    this.archiveUnsaved = 0;
     this.batchItemStates.clear();
     for (const item of items) {
       const id = normalizeId(item.post?.id);
@@ -861,6 +877,7 @@ export class DownloadManager {
   /** 停止批量：中止当前下载，未开始的任务不再启动。 */
   stopBatch(): void {
     if (!this.batch.running) return;
+    if (this.archive && this.progress.get('zip')?.current.phase === 'saving') return;
     this.batch.stopping = true;
     if (this.batchItemId) {
       this.cancelDownload(this.batchItemId);
@@ -873,7 +890,7 @@ export class DownloadManager {
   }
 
   get hasActiveDownloads(): boolean {
-    return this.inFlight.size > 0;
+    return !!this.archive || this.inFlight.size > 0;
   }
 
   /** 只查询写入权限。打开设置时不请求授权，也不创建测试文件。 */
@@ -1006,6 +1023,246 @@ export class DownloadManager {
     this.afterHistoryChanged(undefined, version);
   }
 
+  /** Hold the origin lock only while choosing and opening a new entry, never across a download. */
+  private async openArchive(directory: FsaDirectoryHandle, requested: string, signal: AbortSignal) {
+    const open = async () => {
+      const name = await this.getAvailableFilename(directory, requested, signal);
+      const key = reservationKeyFor(directory, name);
+      let stream: FsaWritableStream | undefined;
+      try {
+        signal.throwIfAborted();
+        if (await withTimeout(fileExists(directory, name))) throw new Error('目标文件已经存在，请重新打包。');
+        signal.throwIfAborted();
+        const file = await withTimeout(directory.getFileHandle(name, { create: true }));
+        signal.throwIfAborted();
+        if (!file.getFile) throw new Error('无法核对目标文件，请改用浏览器下载。');
+        const initial = await withTimeout(file.getFile());
+        const verify = async () => {
+          const current = await withTimeout(file.getFile!());
+          if (current.size || current.lastModified !== initial.lastModified) {
+            throw new Error('目标文件已被修改，已停止写入。');
+          }
+          signal.throwIfAborted();
+        };
+        if (initial.size) throw new Error('目标文件已经存在，请重新打包。');
+        signal.throwIfAborted();
+        const opening = file.createWritable({ mode: 'exclusive' });
+        try {
+          stream = await withTimeout(waitWithSignal(opening, signal));
+        } catch (error) {
+          void opening.then(w => w.abort()).catch(() => {});
+          throw error;
+        }
+        await verify();
+        return { stream, name, key, verify };
+      } catch (error) {
+        this.reservedNames.delete(key);
+        if (stream) void stream.abort().catch(() => {});
+        throw error;
+      }
+    };
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request('danbooru-masonry:archive-create', { signal }, open) : open();
+  }
+
+  private archiveIds = new Set<string>();
+  private packedIds = new Set<string>();
+  archive?: { name: string; current: string; bytes: number; packed: number };
+  archiveFailure?: {
+    name: string; message: string; items: DownloadBatchItem[]; settings: UgoiraConvertSettings; includeSaved: boolean;
+  };
+
+  archiveProgress(id: string): DownloadProgress | undefined {
+    if (!this.archiveIds.has(id)) return;
+    if (this.packedIds.has(id)) return { phase: 'packed' };
+    if (this.archive?.current !== id) return { phase: 'waitingZip' };
+    const current = this.progress.get('zip')?.current;
+    return current?.phase === 'preparing' ? { phase: 'packing' } : current;
+  }
+
+  retryArchive() {
+    const failed = this.archiveFailure;
+    if (!failed) return Promise.resolve();
+    return this.downloadArchive(failed.items, failed.name, failed.includeSaved, failed.settings);
+  }
+
+  /** 单独的队列任务。包内条目只有在整个 ZIP 保存成功后才算下载完成。 */
+  async downloadArchive(items: DownloadBatchItem[], name: string, includeSaved = false, format = this.ugoiraSettings) {
+    if (this.batch.running) throw new Error('已有一个批量下载任务正在进行。');
+    const unique = new Map<string, DownloadBatchItem>();
+    for (const item of items) {
+      const id = normalizeId(item.post.id);
+      if (id && !this.isDownloading(id) && !unique.has(id)) unique.set(id, item);
+    }
+    if (!unique.size) throw new Error('没有可打包的文件。');
+    if (unique.size >= 65535) throw new Error('ZIP 文件数量过多，请分批下载。');
+    const settings = { ...format };
+    const controller = new AbortController();
+    const { signal } = controller;
+    const state = { name: archiveName(name), current: '', bytes: 0, packed: 0 };
+    const tracker = new DownloadTracker(() => this.notify({ postId: 'zip', progressOnly: true }));
+    tracker.filename = state.name;
+    this.archiveFailure = undefined;
+    this.archiveUnsaved = 0;
+    this.archive = state;
+    this.archiveIds = new Set(unique.keys());
+    this.batchItemStates.clear();
+    this.batchItemId = 'zip';
+    this.progress.set('zip', tracker);
+    this.abortControllers.set('zip', controller);
+    Object.assign(this.batch, { running: true, stopping: false, total: unique.size,
+      completed: 0, skipped: 0, failed: 0, ignored: 0, canceled: 0 });
+    this.notify({ queue: true, archiveButtons: true });
+
+    let directory: FsaDirectoryHandle | null = null;
+    let targetFile: Awaited<ReturnType<DownloadManager['openArchive']>> | undefined;
+    let browserSaving = false;
+    let saved = false;
+    const records: DownloadRecord[] = [];
+    try {
+      await this.ready();
+      signal.throwIfAborted();
+      if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
+      directory = this.directoryHandle;
+      if (directory) {
+        tracker.report({ phase: 'authorizing' });
+        await this.ensurePermission(directory, signal);
+      }
+      const parts: Blob[] = [];
+      const zip = new DownloadArchive(signal, async chunk => {
+        if (!directory) {
+          parts.push(new Blob([chunk]));
+          return;
+        }
+        if (!targetFile) {
+          targetFile = await this.openArchive(directory, state.name, signal);
+          state.name = tracker.filename = targetFile.name;
+        }
+        signal.throwIfAborted();
+        await withTimeout(waitWithSignal(targetFile.stream.write(chunk), signal));
+      }, directory ? DIRECTORY_ZIP_LIMIT : undefined);
+      for (const [id, { post, filename }] of unique) {
+        signal.throwIfAborted();
+        if (!includeSaved && this.has(id)) {
+          this.archiveIds.delete(id);
+          this.notify({ postId: id });
+          this.batch.skipped++;
+          continue;
+        }
+        state.current = id;
+        tracker.report({ phase: 'preparing' });
+        this.notify({ postId: id, progressOnly: true });
+        let url = '';
+        let requested = '';
+        let blob: Blob;
+        try {
+          const target = downloadTarget(post, filename, settings);
+          url = target.url;
+          requested = target.requestedName;
+          const checkSize = zip.transferGuard(requested);
+          // Conversion input is not written to the archive. Bound it independently.
+          blob = target.convertFormat
+            ? await this.convertUgoira(post, url, settings, tracker.report, signal, size => {
+              if (size > 512 * 1024 * 1024) throw new Error('动图源文件超过 512 MiB，请单独下载。');
+            })
+            : await this.fetchBlob(url, signal, transferProgress(tracker.report, post.isUgoira ? settings.format : undefined), checkSize);
+          if (!blob.size) throw new Error('下载失败：服务器返回了空文件。');
+        } catch (error) {
+          if (signal.aborted || error instanceof ArchiveLimitError) throw error;
+          // Archive counts are independent of dismissals, retries and other tabs.
+          this.batch.failed++;
+          this.archiveIds.delete(id);
+          state.current = '';
+          this.recordFailure(post, id, requested || sanitizeDownloadFilename('', getDownloadUrl(post)), errorMessage(error));
+          if (this.has(id)) this.failures.get(id)!.retrySaved = true;
+          this.notify({ postId: id });
+          continue;
+        }
+        const actual = await zip.add(requested, blob, bytes => {
+          state.bytes = bytes;
+          tracker.report({ phase: 'packing', loaded: bytes });
+        });
+        records.push({ id, filename: actual, url, downloadedAt: 0, source: post.source || '', archive: state.name });
+        this.packedIds.add(id);
+        state.current = '';
+        state.packed++;
+        this.notify({ postId: id });
+      }
+      signal.throwIfAborted();
+      if (!records.length) throw new Error('没有可打包的文件。');
+      state.current = '';
+      await zip.finish();
+      state.bytes = zip.bytes;
+      // 进入不可撤销的保存阶段后只等待最终结果。
+      tracker.report({ phase: 'saving' });
+      this.notify();
+      if (targetFile) {
+        await targetFile.verify();
+        await withTimeout(targetFile.stream.close());
+      } else if (!directory) {
+        browserSaving = true;
+        await this.saveBlobWithGmDownload(new Blob(parts, { type: 'application/zip' }), state.name, undefined, true);
+      } else throw new Error('ZIP 写入未完成。');
+      saved = true;
+      this.batch.completed = records.length;
+      state.packed = 0;
+      const now = this.now();
+      for (const record of records) record.downloadedAt = now;
+      for (const record of records) this.failures.delete(record.id);
+      await this.persistArchive(records);
+    } catch (error) {
+      if (saved) throw error;
+      const remaining = unique.size - this.batch.failed - this.batch.skipped;
+      if (targetFile) void targetFile.stream.abort().catch(() => {});
+      if (signal.aborted || (browserSaving && isCanceledError(error))) {
+        this.batch.canceled = remaining;
+        return;
+      }
+      this.archiveUnsaved = remaining;
+      const message = errorMessage(error);
+      if (remaining) {
+        this.archiveFailure = { name: archiveName(name), message, items: [...unique.values()], settings, includeSaved };
+      }
+      // A storage AbortError is a save failure, not a user-initiated cancel.
+      throw new Error(message);
+    } finally {
+      if (targetFile) this.reservedNames.delete(targetFile.key);
+      this.packedIds.clear();
+      tracker.stop();
+      this.progress.delete('zip');
+      this.abortControllers.delete('zip');
+      this.archiveIds.clear();
+      this.archive = undefined;
+      this.batchItemId = null;
+      this.batch.running = this.batch.stopping = false;
+      this.notify({ queue: true, archiveButtons: true });
+    }
+  }
+
+  private async persistArchive(records: DownloadRecord[]) {
+    const revision = this.recordsRevision;
+    const ids = new Set(records.map(record => record.id));
+    const combined = () => [...records, ...this.records.filter(record => !ids.has(record.id))];
+    try {
+      const store = this.getStore();
+      const write = store.merge ? store.merge(records, true) : store.replaceAll(combined());
+      let late = false;
+      const commit = write.then(result => {
+        this.afterHistoryChanged(undefined, typeof result === 'object' ? result.version : result);
+        if (late) void this.queueSync('');
+        return result;
+      });
+      const result = await withTimeout(commit, HISTORY_TIMEOUT_MS, 'IndexedDB 写入超时', () => { late = true; });
+      if (revision !== this.recordsRevision) await this.queueSync('');
+      else this.applyHistory(typeof result === 'object' ? result : combined());
+    } catch (error) {
+      this.setRecords(combined());
+      this.persistenceAvailable = false;
+      this.persistenceError = `文件已保存，但下载历史未能写入：${describePersistenceError(error)}`;
+    }
+    this.notify({ history: true });
+  }
+
   private async runDownload(
     post: Post,
     id: string,
@@ -1028,21 +1285,9 @@ export class DownloadManager {
         return 'skipped';
       }
       if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
-      const webm = post.isUgoira && ugoiraSettings.format === 'webm';
-      const url = webm ? post.playbackUrl : getDownloadUrl(post);
-      if (webm && (!url || !isHttpUrl(url) || !/\.webm$/i.test(new URL(url).pathname))) {
-        throw new Error('该动图没有可用的 WebM 视频，请选择其他格式。');
-      }
-      requestedName = sanitizeDownloadFilename(
-        typeof filename === 'function' ? filename() : filename,
-        url,
-      );
-      if (!url) throw new Error('该帖子没有可下载的文件地址。');
-      const convertFormat = post.isUgoira && !webm && ugoiraSettings.format !== 'zip'
-        ? ugoiraSettings.format
-        : null;
-      // 动图（包括选择原始 ZIP）的扩展名都以本次任务固定的格式为准，重试时会重新确定。
-      if (post.isUgoira) requestedName = withUgoiraOutputExtension(requestedName, ugoiraSettings.format);
+      const target = downloadTarget(post, filename, ugoiraSettings);
+      const { url, convertFormat } = target;
+      requestedName = target.requestedName;
       tracker.filename = requestedName;
       let savedName: string;
       if (convertFormat) {
@@ -1126,6 +1371,7 @@ export class DownloadManager {
     settings: UgoiraConvertSettings,
     report: ReportProgress,
     signal?: AbortSignal,
+    checkInput?: (size: number) => void,
   ): Promise<Blob> {
     const convert = this.options.convertUgoira ?? convertUgoiraZip;
     const id = normalizeId(post.id);
@@ -1133,7 +1379,7 @@ export class DownloadManager {
     const start = performance.now();
     let downloadedAt: number | undefined;
     try {
-      const zipBlob = await this.fetchBlob(url, signal, transferProgress(report, 'zip'));
+      const zipBlob = await this.fetchBlob(url, signal, transferProgress(report, 'zip'), checkInput);
       signal?.throwIfAborted();
       downloadedAt = performance.now();
       report({ phase: 'extracting' });
@@ -1200,8 +1446,10 @@ export class DownloadManager {
     }
   }
 
-  private async fetchBlob(url: string, signal: AbortSignal | undefined, onProgress: (event: unknown) => void): Promise<Blob> {
-    const response = await runGmRequest<GmXmlHttpResponse>((resolve, reject, touch) => {
+  private async fetchBlob(url: string, signal: AbortSignal | undefined, onProgress: (event: unknown) => void,
+    checkSize?: (size: number) => void,
+  ): Promise<Blob> {
+    const response = await runGmRequest<GmXmlHttpResponse>((resolve, reject, touch, stop) => {
       const request = this.getGmXmlHttpRequest();
       if (!request) {
         reject(new Error('当前脚本管理器不支持获取文件内容（缺少 GM_xmlhttpRequest）。'));
@@ -1214,7 +1462,20 @@ export class DownloadManager {
           anonymous: false,
           headers: {},
           responseType: 'blob',
-          onprogress: event => { if (touch()) onProgress(event); },
+          onprogress: event => {
+            if (!touch()) return;
+            if (checkSize && event && typeof event === 'object') {
+              const { loaded, total, lengthComputable } = event as ProgressEvent;
+              try {
+                if (Number.isFinite(loaded)) checkSize(loaded);
+                if (lengthComputable !== false && Number.isFinite(total) && total > 0) checkSize(total);
+              } catch (error) {
+                stop(error as Error);
+                return;
+              }
+            }
+            onProgress(event);
+          },
           onload: resolve,
           onerror: (error) => reject(isCanceledDownloadError(error)
             ? createCanceledError()
@@ -1231,6 +1492,7 @@ export class DownloadManager {
     const body = response.response;
     if (body == null) throw new Error('下载失败：服务器没有返回文件内容。');
     const blob = isBlob(body) ? body : new Blob([body as BlobPart]);
+    checkSize?.(blob.size);
     const mediaError = validateMediaBlob(blob);
     if (mediaError) throw new Error(mediaError);
     return blob;
@@ -1238,8 +1500,9 @@ export class DownloadManager {
 
   private saveWithGmDownload(
     url: string, filename: string, signal?: AbortSignal,
-    onProgress?: (event: unknown) => void, tracker?: DownloadTracker,
+    onProgress?: (event: unknown) => void, tracker?: DownloadTracker, archive = false,
   ): Promise<void> {
+    const canceled = (error: unknown) => isCanceledDownloadError(error, 0, archive);
     return runGmRequest<void>((resolve, reject, touch) => {
       const download = this.getGmDownload();
       if (!download) {
@@ -1255,7 +1518,7 @@ export class DownloadManager {
           onload: () => resolve(),
           onerror: (error) =>
             reject(
-              isCanceledDownloadError(error)
+              canceled(error)
                 ? createCanceledError()
                 : new Error('下载失败，请稍后重试。'),
             ),
@@ -1280,7 +1543,7 @@ export class DownloadManager {
         return handle;
       } catch (error) {
         reject(
-          isCanceledDownloadError(error)
+          canceled(error)
             ? createCanceledError()
             : new Error(`下载失败：${errorMessage(error)}`),
         );
@@ -1288,10 +1551,10 @@ export class DownloadManager {
     }, signal);
   }
 
-  private async saveBlobWithGmDownload(blob: Blob, filename: string, signal?: AbortSignal): Promise<void> {
+  private async saveBlobWithGmDownload(blob: Blob, filename: string, signal?: AbortSignal, archive = false): Promise<void> {
     const objectUrl = URL.createObjectURL(blob);
     try {
-      await this.saveWithGmDownload(objectUrl, filename, signal);
+      await this.saveWithGmDownload(objectUrl, filename, signal, undefined, undefined, archive);
     } finally {
       try {
         URL.revokeObjectURL(objectUrl);
@@ -1354,9 +1617,11 @@ export class DownloadManager {
   private async getAvailableFilename(
     directory: FsaDirectoryHandle,
     filename: string,
+    signal?: AbortSignal,
   ): Promise<string> {
     const { base, ext } = splitFilename(filename);
     for (let index = 0; index < 10000; index += 1) {
+      signal?.throwIfAborted();
       const candidate = index === 0 ? `${base}${ext}` : `${base} (${index})${ext}`;
       const key = reservationKeyFor(directory, candidate);
       if (await withTimeout(fileExists(directory, candidate))) continue;
@@ -1489,6 +1754,25 @@ export class DownloadManager {
   }
 }
 
+function downloadTarget(post: Post, filename: DownloadBatchItem['filename'], ugoiraSettings: UgoiraConvertSettings) {
+  const webm = post.isUgoira && ugoiraSettings.format === 'webm';
+  const url = webm ? post.playbackUrl : getDownloadUrl(post);
+  if (webm && (!url || !isHttpUrl(url) || !/\.webm$/i.test(new URL(url).pathname))) {
+    throw new Error('该动图没有可用的 WebM 视频，请选择其他格式。');
+  }
+  let requestedName = sanitizeDownloadFilename(
+    typeof filename === 'function' ? filename() : filename,
+    url,
+  );
+  if (!url) throw new Error('该帖子没有可下载的文件地址。');
+  const convertFormat = post.isUgoira && !webm && ugoiraSettings.format !== 'zip'
+    ? ugoiraSettings.format
+    : null;
+  // 动图（包括选择原始 ZIP）的扩展名都以本次任务固定的格式为准，重试时会重新确定。
+  if (post.isUgoira) requestedName = withUgoiraOutputExtension(requestedName, ugoiraSettings.format);
+  return { url, requestedName, convertFormat };
+}
+
 function getDownloadUrl(post: Post): string {
   for (const candidate of [post.fileUrl, post.largeUrl, post.sampleUrl, post.viewerUrl]) {
     if (typeof candidate === 'string' && isHttpUrl(candidate)) return candidate;
@@ -1582,16 +1866,17 @@ function isBlob(value: unknown): value is Blob {
 
 // 浏览器和脚本管理器可能把取消原因放在 details.error.current 或 message 中。
 // 单独的 not_succeeded 也可能是真实失败，不能直接当成取消。
-function isCanceledDownloadError(error: unknown, depth = 0): boolean {
+function isCanceledDownloadError(error: unknown, depth = 0, explicit = false): boolean {
   if (depth > 5) return false;
   if (typeof error === 'string') {
+    if (explicit) return /(?:^|[^a-z])(?:user[_ -]?)?cancel(?:l?ed|lation)?(?:$|[^a-z])|取消/i.test(error);
     return /(?:^|[^a-z])(?:user[_ -]?)?(?:cancel(?:l?ed|lation)?|abort(?:ed|error)?)(?:$|[^a-z])|取消|中止/i.test(error);
   }
   if (!error || typeof error !== 'object') return false;
   const info = error as Record<string, unknown>;
-  if (isCanceledError(info) || info.cancelled === true || info.aborted === true) return true;
+  if (info.cancelled === true || info.canceled === true || (!explicit && (isCanceledError(info) || info.aborted === true))) return true;
   return ['error', 'details', 'message', 'reason', 'current', 'code', 'name', 'cause', 'statusText']
-    .some((key) => isCanceledDownloadError(info[key], depth + 1));
+    .some((key) => isCanceledDownloadError(info[key], depth + 1, explicit));
 }
 
 function isCanceledError(error: unknown): boolean {
@@ -1644,6 +1929,7 @@ function normalizeDownloadRecord(value: unknown): DownloadRecord | null {
     filename,
     url,
     downloadedAt,
+    ...(typeof source.archive === 'string' && source.archive ? { archive: source.archive } : {}),
     source: typeof source.source === 'string' ? source.source : '',
   };
 }

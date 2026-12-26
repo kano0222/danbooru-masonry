@@ -7,14 +7,15 @@ type ActiveTask = ReturnType<typeof downloads.getDownloadTasks>['active'][number
 function createRow(id: string, postUrl: string) {
   const row = document.createElement('li');
   const link = document.createElement('a');
-  link.href = postUrl;
+  if (id === 'zip') link.hidden = true;
+  else link.href = postUrl;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.textContent = '#' + id;
   const name = document.createElement('span');
   const title = document.createElement('div');
   const batch = document.createElement('strong');
-  localizeText(batch, '队列当前项');
+  localizeText(batch, id === 'zip' ? '打包为 ZIP' : '队列当前项');
   title.append(link, batch, name);
   const status = document.createElement('small');
   const hint = document.createElement('small');
@@ -26,19 +27,20 @@ function createRow(id: string, postUrl: string) {
   cancel.type = 'button';
   cancel.className = 'dmh-template-reset';
   localizeText(cancel, '取消');
-  localizeAttribute(cancel, 'aria-label', `取消下载 #${id}`);
+  localizeAttribute(cancel, 'aria-label', id === 'zip' ? '取消打包' : `取消下载 #${id}`);
   row.append(title, status, bar, hint, cancel);
   let queuedStopping: boolean | undefined;
   const update = (task?: ActiveTask) => {
     if (!task && queuedStopping === downloads.batch.stopping) return;
     queuedStopping = task ? undefined : downloads.batch.stopping;
-    const filename = task?.filename || '';
+    const zip = id === 'zip' && downloads.archive;
+    const filename = zip ? zip.name + (zip.current ? ' · #' + zip.current : '') : task?.filename || '';
     if (name.textContent !== filename) name.textContent = name.title = filename;
     const description = task ? describeDownloadProgress(task.progress) : '等待下载';
     batch.hidden = !task?.batch;
     if (status.dataset.i18n !== description) localizeText(status, description);
     bar.hidden = !task;
-    const percent = task?.progress.percent;
+    const percent = zip ? Math.floor(downloads.batchProcessed * 100 / downloads.batch.total) : task?.progress.percent;
     if (percent === undefined) bar.removeAttribute('value');
     else bar.value = percent;
     hint.hidden = !task?.browserCancelOnly;
@@ -76,7 +78,7 @@ export function bindDownloadTasks(postUrl: (id: string) => string) {
     const show = (id: string, task?: ActiveTask) => {
       let item = rows.get(id);
       if (!item) {
-        item = createRow(id, postUrl(id));
+        item = createRow(id, id === 'zip' ? '' : postUrl(id));
         rows.set(id, item);
       }
       item.update(task);

@@ -1,5 +1,5 @@
 export interface DownloadProgress {
-  phase: 'preparing' | 'authorizing' | 'downloading' | 'extracting' | 'converting' | 'finalizing' | 'saving' | 'canceling';
+  phase: 'packed' | 'waitingZip' | 'packing' | 'preparing' | 'authorizing' | 'downloading' | 'extracting' | 'converting' | 'finalizing' | 'saving' | 'canceling';
   format?: 'zip' | 'webm' | 'gif' | 'mp4';
   loaded?: number;
   total?: number;

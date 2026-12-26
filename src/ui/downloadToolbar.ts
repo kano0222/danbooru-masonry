@@ -21,7 +21,7 @@ function summaryMarkup(tasks: Tasks, batchPercent?: number): string {
     </div>` : '';
   const rows = tasks.slice(0, DETAIL_LIMIT).map(({ id, progress }) => `
     <div class="dmh-summary-task">
-      <div><strong>#${escapeHtml(id)}</strong>${textMarkup(describeDownloadProgress(progress))}</div>
+      <div><strong>${id === 'zip' ? 'ZIP ' + (downloads.archive?.current ? '#' + escapeHtml(downloads.archive.current) : '') : '#' + escapeHtml(id)}</strong>${textMarkup(describeDownloadProgress(progress))}</div>
       ${bar(progress.percent)}
     </div>`).join('');
   const more = tasks.length - DETAIL_LIMIT;
@@ -57,7 +57,7 @@ export function bindDownloadToolbar(opener: HTMLButtonElement, dialog: HTMLDialo
     wasActive = active;
     // 并行任务的字节数和帧数不可相加。队列环只反映已处理的条目数。
     const queuePercent = batch.running && batch.total ? batchProcessed / batch.total * 100 : undefined;
-    const single = batch.running ? batch.total === 1 && batchProcessed === 0 : tasks.length === 1;
+    const single = !downloads.archive && (batch.running ? batch.total === 1 && batchProcessed === 0 : tasks.length === 1);
     const percent = single ? tasks[0]?.progress.percent : queuePercent;
     opener.classList.toggle('dmh-transferring', active);
     opener.classList.toggle('dmh-indeterminate', active && percent === undefined);

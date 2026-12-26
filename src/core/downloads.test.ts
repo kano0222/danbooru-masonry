@@ -1,3 +1,5 @@
+import { unzipSync } from 'fflate';
+import { DownloadArchive } from './downloadArchive';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Post } from '../adapters/types';
@@ -110,6 +112,8 @@ class FakeFileHandle implements FsaFileHandle {
     readonly name: string,
     private readonly writable: FakeWritable,
   ) {}
+
+  async getFile() { return { size: 0 }; }
 
   async createWritable(): Promise<FsaWritableStream> {
     return this.writable;
@@ -1798,5 +1802,248 @@ describe('DownloadManager.isQueued', () => {
     expect(manager.isQueued('2')).toBe(false);
     expect(manager.isQueued('3')).toBe(false);
     expect(gm.calls).toHaveLength(1);
+  });
+});
+
+describe('ZIP downloads', () => {
+  const items = ['1', '2', '3'].map(id => ({ post: makePost({ id }), filename: '图.png' }));
+
+  it('streams distinct safe names in order, skips duplicates and restores archive metadata', async () => {
+    const { manager, store, xhr } = createManager();
+    const dir = new FakeDirectoryHandle('zip');
+    store.handle = dir;
+    dir.addExisting('test.zip');
+    await manager.downloadArchive([...items, items[0]], 'test.zip.zip');
+    const output = dir.writables.get('test (1).zip')!;
+    expect(output.closed).toBe(true);
+    const files = unzipSync(new Uint8Array(await new Blob(output.chunks as BlobPart[]).arrayBuffer()));
+    expect(Object.keys(files)).toEqual(['图.png', '图 (1).png', '图 (2).png']);
+    expect(new TextDecoder().decode(files['图.png'])).toBe('image-bytes');
+    expect(xhr.calls).toHaveLength(3);
+    const copy = createManager().manager;
+    await copy.importHistory(manager.exportHistory());
+    expect(copy.records.map(r => r.archive)).toEqual(Array(3).fill('test (1).zip'));
+    await manager.downloadArchive(items, 'again', true);
+    expect(store.records.map(r => r.archive)).toEqual(Array(3).fill('again.zip'));
+  });
+
+  it('waits for GM_download success and saves only available items', async () => {
+    const { manager, gm } = createManager();
+    const work = manager.downloadArchive([items[0], { post: makePost({ id: '4', fileUrl: '', viewerUrl: '' }), filename: 'bad' }], 'abc');
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    expect(manager.records).toEqual([]);
+    expect(manager.batchProcessed).toBeLessThan(2);
+    expect(gm.calls[0].name).toBe('abc.zip');
+    gm.calls[0].onload?.();
+    await work;
+    expect(manager.records.map(r => r.id)).toEqual(['1']);
+    expect(manager.failures.has('4')).toBe(true);
+    expect(manager.batch.failed).toBe(1);
+  });
+
+  it('aborts directory writes and never records a broken ZIP', async () => {
+    const { manager, store } = createManager();
+    const dir = new FakeDirectoryHandle('zip');
+    store.handle = dir;
+    dir.failNextWrite = true;
+    await expect(manager.downloadArchive(items, 'broken')).rejects.toThrow('磁盘已满');
+    expect(dir.writables.get('broken.zip')?.aborted).toBe(true);
+    expect(store.records).toEqual([]);
+    expect(manager.batch.running).toBe(false);
+  });
+
+  it.each([true, false])('only counts explicit browser cancellations, canceled=%s', async canceled => {
+    const { manager, gm } = createManager();
+    const work = manager.downloadArchive(items, 'browser');
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    gm.calls[0].onerror?.(canceled ? { details: { current: 'USER_CANCELED' } } : new DOMException('write interrupted', 'AbortError'));
+    if (canceled) await work;
+    else await expect(work).rejects.toThrow();
+    expect(manager.batch.canceled).toBe(canceled ? 3 : 0);
+    expect(manager.archiveUnsaved).toBe(canceled ? 0 : 3);
+    expect(manager.records).toHaveLength(0);
+    expect(!!manager.archiveFailure).toBe(!canceled);
+  });
+
+  it('does not record browser save failures', async () => {
+    const { manager, gm } = createManager();
+    const work = manager.downloadArchive(items, 'abc');
+    await vi.waitFor(() => expect(gm.calls.length).toBe(1));
+    gm.calls[0].onerror?.({ error: 'disk' });
+    await expect(work).rejects.toThrow();
+    expect(manager.records).toEqual([]);
+    expect(manager.isQueued('1')).toBe(false);
+  });
+
+  it('cancels the transfer without duplicate downloads, records, or failures', async () => {
+    const abort = vi.fn();
+    const manager = createManager({ gmXmlHttpRequest: () => ({ abort }) }).manager;
+    const work = manager.downloadArchive(items, 'cancel');
+    await tick();
+    expect(manager.isQueued('1')).toBe(true);
+    await expect(manager.redownload(items[0].post, 'dup')).resolves.toBe('skipped');
+    manager.stopBatch();
+    await work;
+    expect(abort).toHaveBeenCalledOnce();
+    expect(manager.batch.canceled).toBe(3);
+    expect(manager.failures.size).toBe(0);
+    expect(manager.getDownloadTasks().active).toEqual([]);
+    expect(manager.records).toEqual([]);
+  });
+
+  it('freezes conversion settings for the entire archive and broadcasts one history update', async () => {
+    const channel = { onmessage: null, postMessage: vi.fn(), close: vi.fn() };
+    const convert = vi.fn(async (task: UgoiraConvertTask) => new Blob([task.settings.format]));
+    const { manager, store, xhr } = createManager({ convertUgoira: convert, broadcastChannel: () => channel });
+    store.handle = new FakeDirectoryHandle('zip');
+    const animations = ['11', '12'].map(id => ({
+      post: makePost({ id, isUgoira: true, fileUrl: 'https://example.org/a.zip', playbackUrl: 'https://example.org/a.webm' }),
+      filename: 'animation.zip',
+    }));
+    manager.ugoiraSettings.format = 'mp4';
+    const work = manager.downloadArchive(animations, 'converted');
+    manager.ugoiraSettings.format = 'webm';
+    await work;
+    expect(convert).toHaveBeenCalledTimes(2);
+    expect(store.records.map(r => r.filename)).toEqual(['animation.mp4', 'animation (1).mp4']);
+    expect(channel.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'history-changed' });
+    await manager.downloadArchive(animations, 'direct', true);
+    expect(convert).toHaveBeenCalledTimes(2);
+    expect(xhr.calls.at(-1)?.url).toBe('https://example.org/a.webm');
+    expect(store.records[0].filename).toBe('animation.webm');
+  });
+
+  it('keeps an old saved post retryable if its new archive transfer fails', async () => {
+    const { manager, store } = createManager();
+    store.handle = new FakeDirectoryHandle('zip');
+    await manager.downloadArchive([items[0]], 'original');
+    const invalid = { post: makePost({ isUgoira: true }), filename: 'x.zip' };
+    manager.ugoiraSettings.format = 'webm';
+    await manager.downloadArchive([invalid, items[1]], 'retry', true);
+    expect(manager.failures.has('1')).toBe(true);
+    expect(manager.batch.failed).toBe(1);
+    manager.ugoiraSettings.format = 'zip';
+    await expect(manager.retryFailed('1')).resolves.toBe('downloaded');
+    expect(manager.failures.size).toBe(0);
+  });
+
+  it('checks the actual folder after downloading and avoids a late collision', async () => {
+    const dir = new FakeDirectoryHandle('zip');
+    const { manager, store } = createManager({ gmXmlHttpRequest: options => {
+      dir.addExisting('test.zip');
+      options.onload?.({ status: 200, response: new Blob(['ok']) });
+    } });
+    store.handle = dir;
+    await manager.downloadArchive([items[0]], 'test');
+    expect(dir.writables.get('test.zip')?.chunks).toHaveLength(0);
+    expect(store.records[0].archive).toBe('test (1).zip');
+  });
+
+  it('refuses a changed target before committing the stream', async () => {
+    const { manager, store } = createManager();
+    const dir = new FakeDirectoryHandle('zip');
+    store.handle = dir;
+    vi.spyOn(FakeFileHandle.prototype, 'getFile').mockResolvedValueOnce({ size: 0 })
+      .mockResolvedValueOnce({ size: 0 }).mockResolvedValue({ size: 4 });
+    await expect(manager.downloadArchive(items, 'test')).rejects.toThrow('已被修改');
+    expect(dir.writables.get('test.zip')).toMatchObject({ aborted: true, closed: false });
+    expect(store.records).toHaveLength(0);
+  });
+
+  it.each([
+    { loaded: 1, total: 256 * 1024 * 1024, lengthComputable: true },
+    { loaded: 270 * 1024 * 1024, total: 0, lengthComputable: false },
+  ])('aborts oversized transfers on progress before buffering the response %j', async progress => {
+    const abort = vi.fn();
+    const { manager, gm } = createManager({ gmXmlHttpRequest: options => {
+      options.onprogress?.(progress);
+      return { abort };
+    } });
+    await expect(manager.downloadArchive(items, 'full')).rejects.toThrow('256 MiB');
+    expect(abort).toHaveBeenCalledOnce();
+    expect(manager.archiveUnsaved).toBe(3);
+    expect(manager.batch.failed).toBe(0);
+    expect(manager.failures.size).toBe(0);
+    expect(gm.calls).toHaveLength(0);
+  });
+
+  it('checks converted output separately from source transfer size', async () => {
+    const { manager, gm } = createManager({
+      gmXmlHttpRequest: options => {
+        options.onprogress?.({ loaded: 1, total: 300 * 1024 * 1024 });
+        options.onload?.({ status: 200, response: new Blob(['source']) });
+      },
+      convertUgoira: async () => new Blob(['converted']),
+    });
+    manager.ugoiraSettings.format = 'mp4';
+    const work = manager.downloadArchive([{ post: makePost({ isUgoira: true }), filename: 'movie.zip' }], 'test');
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    gm.calls[0].onload?.();
+    await work;
+    expect(manager.records[0].filename).toBe('movie.mp4');
+  });
+
+  it.each([false, true])('keeps ZIP totals independent of another tab, disk failure=%s', async fail => {
+    const channel = { onmessage: null as ((event: unknown) => void) | null, postMessage: vi.fn(), close: vi.fn() };
+    let count = 0;
+    let resume!: () => void;
+    const { manager, store } = createManager({
+      broadcastChannel: () => channel,
+      gmXmlHttpRequest: request => {
+        if (!count++) request.onload?.({ status: 500 });
+        else resume = () => request.onload?.({ status: 200, response: new Blob(['ok']) });
+      },
+    });
+    const dir = new FakeDirectoryHandle('zip');
+    store.handle = dir;
+    dir.failNextWrite = fail;
+    const task = manager.downloadArchive(items.slice(0, 2), 'sync');
+    await vi.waitFor(() => expect(count).toBe(2));
+    store.records = [{ id: '1', filename: 'other.png', url: 'https://example.org/a', source: '', downloadedAt: 1 }];
+    channel.onmessage?.({});
+    await vi.waitFor(() => expect(manager.has('1')).toBe(true));
+    resume();
+    if (fail) await expect(task).rejects.toThrow('磁盘已满');
+    else await task;
+    expect(manager.batchProcessed).toBe(2);
+    expect(manager.batch).toMatchObject({ completed: fail ? 0 : 1, failed: 1, canceled: 0 });
+    expect(manager.archiveUnsaved).toBe(fail ? 1 : 0);
+  });
+
+  it('distinguishes a storage AbortError from cancellation and retries with settings frozen', async () => {
+    const { manager, store } = createManager();
+    store.handle = new FakeDirectoryHandle('zip');
+    const close = vi.spyOn(FakeWritable.prototype, 'close').mockRejectedValueOnce(new DOMException('storage blocked', 'AbortError'));
+    manager.ugoiraSettings.format = 'webm';
+    const video = makePost({ isUgoira: true, playbackUrl: 'https://example.org/a.webm' });
+    await expect(manager.downloadArchive([{ post: video, filename: 'movie.zip' }], 'video')).rejects.toThrow('storage blocked');
+    expect(manager.archiveFailure?.message).toBe('storage blocked');
+    expect(manager.batch).toMatchObject({ failed: 0, canceled: 0 });
+    expect(manager.records).toHaveLength(0);
+    manager.ugoiraSettings.format = 'zip';
+    await manager.retryArchive();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(manager.records[0].filename).toBe('movie.webm');
+    expect(manager.archiveFailure).toBeUndefined();
+  });
+
+  it('keeps the central directory writes bounded for many long names', async () => {
+    let max = 0;
+    const zip = new DownloadArchive(new AbortController().signal, async c => { max = Math.max(max, c.length); });
+    const blob = new Blob(['x']);
+    for (let i = 0; i < 2500; i++) await zip.add('a'.repeat(180) + i + '.jpg', blob, () => {});
+    await zip.finish();
+    expect(max).toBe(524288);
+  });
+
+  it('bounds writes and checks the central directory against the byte limit', async () => {
+    const controller = new AbortController();
+    const zip = new DownloadArchive(controller.signal, async () => {}, 100);
+    await expect(zip.add('file', new Blob(['x']), () => {})).rejects.toThrow('容量');
+    const large = new DownloadArchive(controller.signal, async chunk => {
+      expect(chunk.length).toBeLessThanOrEqual(524288);
+      if (chunk.length === 524288) controller.abort();
+    });
+    await expect(large.add('file', new Blob([new Uint8Array(1500000)]), () => {})).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
