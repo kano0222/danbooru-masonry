@@ -12,7 +12,6 @@ export function createDownloadSelection(state: AppState) {
   const toggle = document.getElementById('dmh-selection-toggle');
   const bar = document.getElementById('dmh-selection-bar');
   const count = document.getElementById('dmh-selection-count');
-  const details = document.getElementById('dmh-selection-details');
   const label = document.getElementById('dmh-selection-label');
   const clear = document.getElementById('dmh-selection-clear') as HTMLButtonElement | null;
   const submit = document.getElementById('dmh-selection-download') as HTMLButtonElement | null;
@@ -34,6 +33,12 @@ export function createDownloadSelection(state: AppState) {
       mountedCards.set(id, group);
     }
     group.add(card);
+    if (active || state.showThumbnailButtons === false) setActionsInert(card, true);
+  }
+
+  function setActionsInert(card: HTMLElement, inert: boolean) {
+    const actions = card.querySelector<HTMLElement>('.dmh-card-actions');
+    if (actions) actions.inert = inert;
   }
 
   function unmountCard(card: HTMLElement) {
@@ -51,19 +56,16 @@ export function createDownloadSelection(state: AppState) {
 
   function updateCount() {
     if (count) localizeText(count, `已选 ${ids.size} 张`);
-    if (clear) clear.disabled = !ids.size;
-    if (details) {
-      const running = ids.running + ids.queued;
-      details.hidden = !running && !ids.downloaded;
-      if (!details.hidden) localizeText(details, `已下载 ${ids.downloaded} · 进行中 ${running}`);
-    }
+    if (clear) clear.hidden = clear.disabled = !ids.size;
+    const group = document.getElementById('dmh-selection-submit');
+    if (group) group.hidden = !ids.size;
     if (label) {
       const waiting = downloads.directoryName ? '等待文件夹授权…' : '准备中…';
-      const caption = preparing ? waiting : busy ? '队列运行中' : `下载 ${ids.pending} 张`;
+      const caption = preparing ? waiting : busy ? '队列运行中' : state.batchZip ? '打包下载' : '下载';
       if (label.dataset.i18n !== caption) localizeText(label, caption);
     }
     if (options) options.disabled = busy || !(ids.pending + ids.downloaded);
-    if (submit) submit.disabled = busy || !ids.pending;
+    if (submit) submit.disabled = busy || !(ids.pending + ids.downloaded);
   }
 
   function syncCard(card: HTMLElement, selected: boolean) {
@@ -80,8 +82,16 @@ export function createDownloadSelection(state: AppState) {
     if (fallback && !group?.has(fallback)) syncCard(fallback, selected);
   }
 
+  function refreshActions() {
+    const inert = active || state.showThumbnailButtons === false;
+    for (const group of mountedCards.values()) for (const card of group) setActionsInert(card, inert);
+  }
+
   function setMode(next: boolean) {
-    active = next;
+    if (active !== next) {
+      active = next;
+      refreshActions();
+    }
     revision++;
     app?.classList.toggle('dmh-selecting-downloads', active);
     toggle?.setAttribute('aria-pressed', String(active));
@@ -163,10 +173,12 @@ export function createDownloadSelection(state: AppState) {
     get active() { return active; },
     get revision() { return revision; },
     scope: ids,
+    updateCount,
     refresh(id?: string) {
       if (active && ids.refresh(id)) updateCount();
     },
     has: (id: string) => ids.has(id),
+    refreshActions,
     mountCard,
     unmountCard,
     clearCards,

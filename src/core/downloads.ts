@@ -1,3 +1,4 @@
+import { SharedHistoryStore, sharedHistoryHost } from './sharedHistory';
 import { ArchiveLimitError, archiveName, DownloadArchive, DIRECTORY_ZIP_LIMIT } from './downloadArchive';
 import type { Post } from '../adapters/types';
 import { DownloadTracker, transferProgress, type DownloadProgress, type ReportProgress } from './downloadProgress';
@@ -56,14 +57,15 @@ interface HistorySnapshot {
 }
 
 /**
- * 历史持久化抽象。默认由 IndexedDB 实现；测试注入内存实现，避免新增依赖。
+ * 历史持久化抽象。四域名使用脚本存储，本地实例使用 IndexedDB；测试注入内存实现，避免新增依赖。
  */
 export interface DownloadHistoryStore {
   load(): Promise<DownloadRecord[] | HistorySnapshot>;
   getVersion?(): Promise<number>;
   get?(id: string): Promise<DownloadRecord | null>;
   add(record: DownloadRecord): Promise<void | number>;
-  replaceAll(records: DownloadRecord[]): Promise<void | number>;
+  subscribeHistory?(refresh: (id: string) => void): void;
+  replaceAll?(records: DownloadRecord[]): Promise<void | number>;
   /** 导入只补缺失项。ZIP 成功后在同一事务中更新包内帖子。 */
   merge?(records: DownloadRecord[], overwrite?: boolean): Promise<void | (HistorySnapshot & { added: number })>;
   clear(): Promise<void | number>;
@@ -480,7 +482,11 @@ export class DownloadManager {
 
   private getStore(): DownloadHistoryStore {
     if (this.options.store) return this.options.store;
-    this.store ??= new IndexedDbDownloadStore();
+    if (!this.store) {
+      const local = new IndexedDbDownloadStore();
+      const host = sharedHistoryHost();
+      this.store = host ? new SharedHistoryStore(local, normalizeDownloadRecord) : local;
+    }
     return this.store;
   }
 
@@ -719,7 +725,7 @@ export class DownloadManager {
       if (error instanceof DownloadTimeoutError) throw error;
       this.needsHistoryReload = true;
       this.persistenceAvailable = false;
-      this.persistenceError = describePersistenceError(error);
+      this.persistenceError = errorMessage(error);
     }
     this.notify({ history: true });
   }
@@ -806,7 +812,7 @@ export class DownloadManager {
   }
 
   /** 串行执行批量下载。单项失败继续执行，不中断整个队列。 */
-  async downloadBatch(items: DownloadBatchItem[]): Promise<void> {
+  async downloadBatch(items: DownloadBatchItem[], includeSaved = false): Promise<void> {
     if (this.directoryRestoreFailed) await this.ready();
     if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
     if (this.batch.running) throw new Error('已有一个批量下载任务正在进行。');
@@ -816,7 +822,7 @@ export class DownloadManager {
       const id = normalizeId(item.post?.id);
       if (id) {
         this.batchItemStates.set(id, 'pending');
-        if (!this.has(id)) this.queuedIds.add(id);
+        if (includeSaved || !this.has(id)) this.queuedIds.add(id);
       }
     }
     this.batch.running = true;
@@ -834,7 +840,7 @@ export class DownloadManager {
         const id = normalizeId(item.post?.id);
         // 等待项移除时已计数。同一帖子在队列中再次出现时也不重新发起下载。
         const previous = this.batchItemStates.get(id);
-        if (previous === 'removed' || previous === 'canceled') {
+        if (previous !== 'pending' && previous !== undefined) {
           if (previous === 'removed') this.batchItemStates.set(id, 'canceled');
           else this.batch.skipped++;
           continue;
@@ -842,7 +848,7 @@ export class DownloadManager {
         const wasQueued = this.queuedIds.delete(id);
         this.batchItemId = id || null;
         try {
-          const result = await this.download(item.post, item.filename);
+          const result = await this.download(item.post, item.filename, { force: includeSaved });
           if (result === 'downloaded') {
             if (id) this.batchItemStates.set(id, 'completed');
             this.batch.completed += 1;
@@ -984,12 +990,12 @@ export class DownloadManager {
     try {
       const store = this.getStore();
       if (store.merge) result = await store.merge(additions);
-      else await store.replaceAll([...additions, ...this.records]);
+      else await store.replaceAll!([...additions, ...this.records]);
       this.persistenceAvailable = true;
       this.persistenceError = '';
     } catch (error) {
       this.persistenceAvailable = false;
-      this.persistenceError = `导入的下载历史未能写入：${describePersistenceError(error)}`;
+      this.persistenceError = `导入的下载历史未能写入：${errorMessage(error)}`;
       this.notify();
       throw new Error(this.persistenceError);
     }
@@ -1011,7 +1017,7 @@ export class DownloadManager {
       version = await this.getStore().clear();
     } catch (error) {
       this.persistenceAvailable = false;
-      this.persistenceError = `清空下载历史失败：${describePersistenceError(error)}`;
+      this.persistenceError = `清空下载历史失败：${errorMessage(error)}`;
       this.notify();
       throw new Error(this.persistenceError);
     }
@@ -1245,20 +1251,20 @@ export class DownloadManager {
     const combined = () => [...records, ...this.records.filter(record => !ids.has(record.id))];
     try {
       const store = this.getStore();
-      const write = store.merge ? store.merge(records, true) : store.replaceAll(combined());
+      const write = store.merge ? store.merge(records, true) : store.replaceAll!(combined());
       let late = false;
       const commit = write.then(result => {
         this.afterHistoryChanged(undefined, typeof result === 'object' ? result.version : result);
         if (late) void this.queueSync('');
         return result;
       });
-      const result = await withTimeout(commit, HISTORY_TIMEOUT_MS, 'IndexedDB 写入超时', () => { late = true; });
+      const result = await withTimeout(commit, HISTORY_TIMEOUT_MS, '历史写入超时', () => { late = true; });
       if (revision !== this.recordsRevision) await this.queueSync('');
       else this.applyHistory(typeof result === 'object' ? result : combined());
     } catch (error) {
       this.setRecords(combined());
       this.persistenceAvailable = false;
-      this.persistenceError = `文件已保存，但下载历史未能写入：${describePersistenceError(error)}`;
+      this.persistenceError = `文件已保存，但下载历史未能写入：${errorMessage(error)}`;
     }
     this.notify({ history: true });
   }
@@ -1341,25 +1347,26 @@ export class DownloadManager {
           }
           this.afterHistoryChanged(id, version);
         });
-        await withTimeout(write, HISTORY_TIMEOUT_MS, 'IndexedDB 写入超时');
+        await withTimeout(write, HISTORY_TIMEOUT_MS, '历史写入超时');
         this.persistenceAvailable = true;
         this.persistenceError = '';
       } catch (error) {
         timedOut = error instanceof DownloadTimeoutError;
         this.persistenceAvailable = false;
-        this.persistenceError = `文件已保存，但下载历史未能写入：${describePersistenceError(error)}`;
+        this.persistenceError = `文件已保存，但下载历史未能写入：${errorMessage(error)}`;
       }
       return 'downloaded';
     } catch (error) {
       // 明确取消（用户中止）不计入失败；其余错误按帖子 id 去重记录，保留最近一次。
       if (signal?.aborted) throw abortError(signal);
-      if (!isCanceledError(error) && !this.has(id)) {
+      if (!isCanceledError(error) && (force || !this.has(id))) {
         this.recordFailure(
           post,
           id,
           requestedName || sanitizeDownloadFilename('', getDownloadUrl(post)),
           errorMessage(error),
         );
+        if (force && this.has(id)) this.failures.get(id)!.retrySaved = true;
       }
       throw error;
     }
@@ -1683,6 +1690,11 @@ export class DownloadManager {
   private startChannel(): void {
     if (this.channelStarted) return;
     this.channelStarted = true;
+    const store = this.getStore();
+    if (store.subscribeHistory) {
+      if (this.options.broadcastChannel !== null) store.subscribeHistory(id => { void this.queueSync(id); });
+      return;
+    }
     if (typeof document !== 'undefined' && typeof window !== 'undefined' && this.getStore().getVersion) {
       const check = () => {
         if (!document.hidden) void this.queueSync('', undefined, true);
@@ -1899,12 +1911,6 @@ function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message || error.name;
   if (typeof error === 'string') return error;
   return '未知错误';
-}
-
-function describePersistenceError(error: unknown): string {
-  const message = errorMessage(error);
-  if (/indexeddb|indexed db|数据库|indexeddb/i.test(message)) return message;
-  return `下载历史无法保存到浏览器 IndexedDB：${message}`;
 }
 
 function normalizeHistory(list: unknown[]): DownloadRecord[] {

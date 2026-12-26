@@ -1,3 +1,4 @@
+import { downloadNotice, notifyFile } from '../ui/downloadNotice';
 import { t, localizeText, localizeAttribute, textMarkup } from '../ui/i18n';
 import { downloads } from './downloads';
 import { updateDownloadButton } from '../ui/downloadButtons';
@@ -369,17 +370,18 @@ export function downloadPost(
     showSnackbar(archive.phase === 'packed' ? '等待压缩包保存' : archive.phase === 'waitingZip' ? '等待打包' : '正在打包');
     return;
   }
-  if (downloads.isDownloading(post.id)) return;
+  if (downloads.isDownloading(post.id) || downloads.isQueued(post.id)) return;
   const alreadyDownloaded = downloads.has(post.id);
   const name = buildDownloadFilename(post, filenameTemplates);
+  if (alreadyDownloaded) downloadNotice(t('已下载过，正在重新下载'));
   const task = alreadyDownloaded
     ? downloads.redownload(post, name)
     : downloads.download(post, name);
-  void task.then(() => {
-    if (downloads.persistenceError) showSnackbar(downloads.persistenceError);
+  void task.then(result => {
+    if (result === 'downloaded') notifyFile(post.id);
   }).catch((error: unknown) => {
     if (error instanceof Error && error.name === 'AbortError') return;
-    showSnackbar(error instanceof Error ? error.message : '下载失败');
+    downloadNotice(t(error instanceof Error ? error.message : '下载失败'), '', true);
   });
 }
 

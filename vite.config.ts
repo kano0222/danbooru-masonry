@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import hosts from './src/adapters/danbooru-hosts.json';
 import monkey from 'vite-plugin-monkey';
 
 export default defineConfig({
@@ -31,12 +32,9 @@ export default defineConfig({
           'https://update.greasyfork.org/scripts/585986/Danbooru%20%E7%80%91%E5%B8%83%E6%B5%81%E6%B5%8F%E8%A7%88.user.js',
         updateURL:
           'https://update.greasyfork.org/scripts/585986/Danbooru%20%E7%80%91%E5%B8%83%E6%B5%81%E6%B5%8F%E8%A7%88.user.js',
-        match: [
-          'https://danbooru.donmai.us/',
-          'https://danbooru.donmai.us/posts*',
-        ],
-        grant: ['GM_openInTab', 'GM_download', 'GM_getValue', 'GM_setValue', 'GM_xmlhttpRequest', 'unsafeWindow'],
-        connect: ['danbooru.donmai.us', 'cdn.jsdelivr.net', 'cdn.donmai.us', 'pbs.twimg.com', 'i.pximg.net'],
+        match: hosts.flatMap(host => [`https://${host}/`, `https://${host}/posts*`]),
+        grant: ['GM_openInTab', 'GM_download', 'GM_getValue', 'GM_setValue', 'GM_listValues', 'GM_deleteValue', 'GM_getValues', 'GM_setValues', 'GM_deleteValues', 'GM_addValueChangeListener', 'GM_xmlhttpRequest', 'unsafeWindow'],
+        connect: [...hosts, 'cdn.jsdelivr.net', 'cdn.donmai.us', 'pbs.twimg.com', 'i.pximg.net'],
         'run-at': 'document-end',
       },
       build: {

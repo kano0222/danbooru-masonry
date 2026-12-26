@@ -89,8 +89,8 @@ function appendCards(
         <span>${escapeHtml(post.width)} x ${escapeHtml(post.height)}</span>
       </div>
       <div class="dmh-card-actions">
-        <button class="dmh-card-action dmh-card-source-button" type="button" data-card-action="source" ${attributeMarkup("aria-label", "打开来源")}>${icons.external}</button>
-        <button class="dmh-card-action dmh-card-download-button" type="button" data-card-action="download" ${attributeMarkup("aria-label", "下载原图")}>${icons.download}</button>
+        <button class="dmh-card-action dmh-card-source-button" type="button" data-card-action="source" ${attributeMarkup("aria-label", "打开来源")}>${icons.cardSource}</button>
+        <button class="dmh-card-action dmh-card-download-button" type="button" data-card-action="download" ${attributeMarkup("aria-label", "下载原图")}>${icons.cardDownload}</button>
       </div>
       <input type="checkbox" class="dmh-download-select" ${attributeMarkup('aria-label', '选择这张图片')}>
       <button type="button" class="dmh-selection-preview" ${attributeMarkup('aria-label', '预览')} ${attributeMarkup('title', '预览（Alt + 点击图片）')}>${icons.preview}</button>

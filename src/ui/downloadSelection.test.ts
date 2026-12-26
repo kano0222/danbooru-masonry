@@ -15,7 +15,7 @@ function setup() {
     classList: { toggle: vi.fn(), contains: vi.fn(() => false) }, setAttribute: vi.fn(), focus: vi.fn(),
     querySelector: vi.fn(),
   });
-  const elements = new Map(['bar', 'toggle', 'exit', 'count', 'clear', 'download', 'all', 'label', 'details', 'invert']
+  const elements = new Map(['bar', 'toggle', 'exit', 'count', 'clear', 'download', 'all', 'label', 'invert']
     .map(key => ['dmh-selection-' + key, makeElement()] as const));
   const get = (key: string) => elements.get('dmh-selection-' + key)!;
   const checkbox = makeElement();
@@ -104,27 +104,31 @@ it('restores the preview trigger without modifying the selection', () => {
   expect(selection.has('1')).toBe(true);
 });
 
-it('shows only new transfers, disables an empty submission and updates on history changes', () => {
+it('allows saved images alongside running transfers and updates on history changes', () => {
   const { selection, get } = setup();
   const saved = vi.spyOn(downloads, 'has').mockImplementation(id => id === '1');
   const running = vi.spyOn(downloads, 'isDownloading').mockImplementation(id => id === '2');
   selection.selectAll();
   expect(get('count').textContent).toBe('已选 2 张');
-  expect(get('details').textContent).toBe('已下载 1 · 进行中 1');
-  expect(get('label').textContent).toBe('下载 0 张');
-  expect(get('download').disabled).toBe(true);
+  expect(selection.scope.downloaded).toBe(1);
+  expect(get('label').textContent).toBe('下载');
+  expect(selection.scope.pending).toBe(0);
+  expect(get('download').disabled).toBe(false);
   running.mockReturnValue(false);
   selection.refresh('2');
-  expect(get('label').textContent).toBe('下载 1 张');
+  expect(get('label').textContent).toBe('下载');
+  expect(selection.scope.pending).toBe(1);
   expect(get('download').disabled).toBe(false);
   saved.mockReturnValue(false);
   selection.refresh();
-  expect(get('details').hidden).toBe(true);
-  expect(get('label').textContent).toBe('下载 2 张');
+  expect(selection.scope.downloaded).toBe(0);
+  expect(get('label').textContent).toBe('下载');
+  expect(selection.scope.pending).toBe(2);
   selection.setBusy(true);
   expect(get('label').textContent).toBe('队列运行中');
   selection.setBusy(false);
-  expect(get('label').textContent).toBe('下载 2 张');
+  expect(get('label').textContent).toBe('下载');
+  expect(selection.scope.pending).toBe(2);
 });
 
 it('updates only the clicked card, keeps selection mode on clear, and exits independently', () => {
@@ -220,7 +224,7 @@ it('updates all mounted duplicate-ID cards without DOM scans and respects unmoun
   expect(copy1.checkbox.checked).toBe(true);
 });
 
-it('combines running and queued counts on the floating bar and excludes queued from pending', () => {
+it('keeps running and queued items out of the download candidates', () => {
   const { state, selection, get } = setup();
   state.posts.push(post('4'));
   vi.spyOn(downloads, 'has').mockReturnValue(false);
@@ -229,20 +233,22 @@ it('combines running and queued counts on the floating bar and excludes queued f
 
   selection.selectAll();
   expect(get('count').textContent).toBe('已选 3 张');
-  expect(get('details').hidden).toBe(false);
-  expect(get('details').textContent).toBe('已下载 0 · 进行中 2');
-  expect(get('label').textContent).toBe('下载 1 张');
+  expect(selection.scope.running + selection.scope.queued).toBe(2);
+  expect(get('label').textContent).toBe('下载');
+  expect(selection.scope.pending).toBe(1);
   expect(get('download').disabled).toBe(false);
 
   queued.mockReturnValue(false);
   selection.refresh('2');
-  expect(get('details').textContent).toBe('已下载 0 · 进行中 1');
-  expect(get('label').textContent).toBe('下载 2 张');
+  expect(selection.scope.queued).toBe(0);
+  expect(get('label').textContent).toBe('下载');
+  expect(selection.scope.pending).toBe(2);
 
   running.mockReturnValue(false);
   selection.refresh('1');
-  expect(get('details').hidden).toBe(true);
-  expect(get('label').textContent).toBe('下载 3 张');
+  expect(selection.scope.running).toBe(0);
+  expect(get('label').textContent).toBe('下载');
+  expect(selection.scope.pending).toBe(3);
 });
 
 it('restores preview focus by original post ID after blacklist index shifts, or falls back to toggle when removed', () => {

@@ -34,6 +34,10 @@ export function bindDownloadDirectory(onChange: () => void) {
     if (element && element.dataset.i18n !== text) localizeText(element, text);
   };
   function renderPermission() {
+    const kind = !name ? '保存位置' : permission === 'granted' ? '已授权'
+      : permission === 'prompt' || permission === 'denied' ? '需要授权' : '自定义文件夹';
+    update(byId('dmh-summary-kind'), kind);
+    if (hint) hint.hidden = supported && !error && !failed && permission !== 'denied';
     if (grant) {
       grant.hidden = !name || !downloads.canRequestDirectoryPermission || permission === 'granted';
       grant.disabled = locked || !!action || permission === 'checking';
@@ -83,6 +87,7 @@ export function bindDownloadDirectory(onChange: () => void) {
     locked = batchBusy || downloads.hasActiveDownloads;
     const busy = locked || !!action;
     if (choose) choose.disabled = busy || !supported;
+    if (reset) reset.hidden = !name && !failed;
     if (reset) reset.disabled = busy || (!name && !failed);
     if (!visible) return;
     renderPermission();

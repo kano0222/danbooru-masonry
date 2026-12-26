@@ -1,28 +1,29 @@
 import { downloads, type DownloadRecord } from '../core/downloads';
 import { getHistoryPageSize, HISTORY_PAGE_SIZES, saveHistoryPageSize } from '../core/state';
 import { byId } from '../utils/dom';
-import { escapeHtml } from '../utils/escape';
+import { escapeAttr, escapeHtml } from '../utils/escape';
 import { attributeMarkup, localizeText, textMarkup } from './i18n';
 
 export function renderHistoryList(): string {
   const button = (id: string, label: string, symbol: string) =>
     `<button type="button" id="dmh-history-${id}" class="dmh-template-reset" ${attributeMarkup('aria-label', label)} ${attributeMarkup('title', label)}>${symbol}</button>`;
   return `
-    <div class="dmh-history-summary">
-      <p class="dmh-download-status" id="dmh-download-history-count" role="status"></p>
-      <label>${textMarkup('每页')}
-        <select id="dmh-history-size">${HISTORY_PAGE_SIZES.map(n => `<option value="${n}">${n}</option>`).join('')}</select>
-      </label>
-    </div>
     <p id="dmh-history-message" role="status"></p>
     <button class="dmh-template-reset" type="button" id="dmh-history-new" hidden></button>
+    <div class="dmh-history-head" aria-hidden="true"><span>${textMarkup('图片 ID')}</span><span>${textMarkup('文件名')}</span><span>${textMarkup('下载时间')}</span></div>
     <ul class="dmh-download-history-list" id="dmh-download-history"></ul>
+    <div class="dmh-history-summary">
+      <p class="dmh-download-status" id="dmh-download-history-count" role="status"></p>
     <nav id="dmh-history-pager" ${attributeMarkup('aria-label', '下载记录分页')} hidden>
       ${button('first', '首页', '«')}${button('prev', '上一页', '‹')}
       <input id="dmh-history-page" type="text" inputmode="numeric" enterkeyhint="go" autocomplete="off" ${attributeMarkup('aria-label', '页码')}>
       <span>/ <span id="dmh-history-pages"></span></span>
       ${button('next', '下一页', '›')}${button('last', '末页', '»')}
-    </nav>`;
+    </nav>
+      <label>${textMarkup('每页')}
+        <select id="dmh-history-size">${HISTORY_PAGE_SIZES.map(n => `<option value="${n}">${n}</option>`).join('')}</select>
+      </label>
+    </div>`;
 }
 
 export function bindDownloadHistory(postUrl: (id: string) => string, cancelPending: () => void) {
@@ -125,7 +126,7 @@ export function bindDownloadHistory(postUrl: (id: string) => string, cancelPendi
     if (prev) prev.disabled = page === 1;
     for (const button of [next, last]) if (button) button.disabled = page === pages;
     list.innerHTML = length ? matches.slice(start, end).map(record =>
-      `<li><a data-dmh-open-post="${escapeHtml(record.id)}" target="_blank" rel="noopener noreferrer" href="${escapeHtml(postUrl(record.id))}">#${escapeHtml(record.id)}</a><span>${escapeHtml(record.filename)}${record.archive ? `<small> · ZIP · ${escapeHtml(record.archive)}</small>` : ''}</span><time>${escapeHtml(new Date(record.downloadedAt).toLocaleString())}</time></li>`
+      `<li><a data-dmh-open-post="${escapeHtml(record.id)}" target="_blank" rel="noopener noreferrer" href="${escapeHtml(postUrl(record.id))}">#${escapeHtml(record.id)}</a><span title="${escapeAttr(record.archive ? record.filename + ' · ' + record.archive : record.filename)}">${escapeHtml(record.filename)}${record.archive ? `<small> · ZIP · ${escapeHtml(record.archive)}</small>` : ''}</span><time>${escapeHtml(new Date(record.downloadedAt).toLocaleString())}</time></li>`
     ).join('') : `<li class="dmh-history-empty">${textMarkup(downloads.records.length ? '没有匹配的下载记录' : '暂无下载记录')}</li>`;
     if (resetScroll) list.scrollTop = 0;
     if (focusedId) {

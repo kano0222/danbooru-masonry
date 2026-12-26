@@ -63,10 +63,10 @@ describe('theme settings', () => {
     expect(downloadPanel).toContain('id="dmh-ugoira-format"');
     expect(downloadPanel).toContain('id="dmh-download-settings-templates"');
     expect(html.match(/id="dmh-download-editor"/g)).toHaveLength(1);
-    expect(html.match(/aria-controls="dmh-download-editor"/g)).toHaveLength(2);
+    expect(html.match(/aria-controls="dmh-download-editor"/g)).toHaveLength(1);
     expect(html.match(/data-token="\w+"/g)).toHaveLength(6);
     for (const editor of ['blacklist', 'download']) {
-      expect(panel).toContain(`id="dmh-${editor}-editor-open"`);
+      expect(panel.includes(`id="dmh-${editor}-editor-open"`)).toBe(editor === 'blacklist');
       expect(panel).not.toContain(`id="dmh-${editor}-editor"`);
     }
   });

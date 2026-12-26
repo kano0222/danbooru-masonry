@@ -18,6 +18,15 @@ declare function GM_download(
 
 declare function GM_getValue<T = unknown>(name: string, defaultValue?: T): T;
 
+declare function GM_listValues(): string[];
+declare function GM_deleteValue(name: string): void;
+declare function GM_getValues(keys: string[]): Record<string, unknown>;
+declare function GM_setValues(values: Record<string, unknown>): void;
+declare function GM_deleteValues(keys: string[]): void;
+declare function GM_addValueChangeListener(
+  name: string, listener: (name: string, previous: unknown, next: { id?: string } | undefined, remote: boolean) => void,
+): number;
+
 declare function GM_setValue(name: string, value: unknown): void;
 
 declare function GM_xmlhttpRequest(details: {

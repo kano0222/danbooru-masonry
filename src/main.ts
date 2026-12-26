@@ -515,8 +515,12 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     saveViewerPreloadCount(state.viewerPreloadCount);
     if (isViewerOpen()) refreshViewerPreload(state);
   });
-  byId<HTMLInputElement>('dmh-show-thumbnail-buttons')?.addEventListener('change', (event) => {
-    setShowThumbnailButtons(state, (event.currentTarget as HTMLInputElement).checked);
+  byId<HTMLInputElement>('dmh-show-thumbnail-buttons')?.addEventListener('change', event => {
+    state.showThumbnailButtons = (event.currentTarget as HTMLInputElement).checked;
+    saveShowThumbnailButtons(state.showThumbnailButtons);
+    const app = byId('dmh-app');
+    if (app) app.dataset.showThumbnailButtons = String(state.showThumbnailButtons);
+    state.downloadSelection?.refreshActions();
   });
   byId<HTMLInputElement>('dmh-show-thumbnail-info')?.addEventListener('change', (event) => {
     setShowThumbnailInfo(state, (event.currentTarget as HTMLInputElement).checked);
@@ -1304,16 +1308,6 @@ function setViewerUseOriginal(state: AppState, viewerUseOriginal: boolean): void
   if (isViewerOpen() && state.viewerIndex >= 0) showViewer(state, state.viewerIndex);
 }
 
-function setShowThumbnailButtons(state: AppState, showThumbnailButtons: boolean): void {
-  if (state.showThumbnailButtons === showThumbnailButtons) return;
-  state.showThumbnailButtons = showThumbnailButtons;
-  saveShowThumbnailButtons(showThumbnailButtons);
-  const app = byId('dmh-app');
-  if (app) app.dataset.showThumbnailButtons = String(showThumbnailButtons);
-  const input = byId<HTMLInputElement>('dmh-show-thumbnail-buttons');
-  if (input) input.checked = showThumbnailButtons;
-}
-
 function setShowThumbnailInfo(state: AppState, showThumbnailInfo: boolean): void {
   if (state.showThumbnailInfo === showThumbnailInfo) return;
   state.showThumbnailInfo = showThumbnailInfo;
@@ -1454,7 +1448,7 @@ function saveDownloadTemplateDraft(state: AppState): void {
 function bindSettingsEditors(state: AppState): void {
   for (const name of ['blacklist', 'download']) {
     const dialog = byId<HTMLDialogElement>('dmh-' + name + '-editor');
-    const button = byId<HTMLButtonElement>('dmh-' + name + '-editor-open');
+    const button = byId<HTMLButtonElement>(name === 'download' ? 'dmh-download-settings-templates' : 'dmh-blacklist-editor-open');
     if (!dialog || !button) continue;
     let pressedOnBackdrop = false;
     const isBackdrop = (event: MouseEvent): boolean => {
@@ -1494,8 +1488,6 @@ function bindSettingsEditors(state: AppState): void {
     button.addEventListener('click', () => openEditor(button));
     if (name === 'download') {
       bindTemplateTools(dialog);
-      const shortcut = byId<HTMLButtonElement>('dmh-download-settings-templates');
-      shortcut?.addEventListener('click', () => openEditor(shortcut));
     }
     const closeEditor = () => {
       if (name === 'blacklist' && state.blacklistSaving) return;

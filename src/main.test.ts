@@ -1049,7 +1049,7 @@ describe('settings editors and content filtering', () => {
   it.each(['blacklist', 'download'])('opens and closes the %s editor and restores focus', async (name) => {
     boot(adapter);
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
-    const button = nodes.get('dmh-' + name + '-editor-open')!;
+    const button = nodes.get(name === 'download' ? 'dmh-download-settings-templates' : 'dmh-blacklist-editor-open')!;
     const dialog = nodes.get('dmh-' + name + '-editor')!;
     button.handlers.get('click')!.forEach(fn => fn({}));
     expect(dialog.showModal).toHaveBeenCalledOnce();
@@ -1263,7 +1263,7 @@ describe('settings editor selection and empty templates', () => {
     expect(input.value).toBe('my_saved_{postid}.{ext}');
     expect(input.setCustomValidity).toHaveBeenCalledWith('');
     expect(other.value).toBe(state.downloadFilenameTemplates.twitter);
-    nodes.get('dmh-download-editor-open')!.handlers.get('click')!.forEach(fn => fn({}));
+    nodes.get('dmh-download-settings-templates')!.handlers.get('click')!.forEach(fn => fn({}));
     expect(input.value).toBe('my_saved_{postid}.{ext}');
     expect(save).not.toHaveBeenCalled();
   });
@@ -1273,7 +1273,7 @@ describe('download template drafts', () => {
   async function setupDraft() {
     boot(adapter);
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
-    nodes.get('dmh-download-editor-open')!.handlers.get('click')!.forEach(fn => fn({}));
+    nodes.get('dmh-download-settings-templates')!.handlers.get('click')!.forEach(fn => fn({}));
     return nodes.get('dmh-download-template-pixiv')!;
   }
   it('returns focus to the download settings shortcut and discards a canceled draft', async () => {
@@ -1496,7 +1496,7 @@ it('does not validate templates while typing, but validates on Save', async () =
   vi.stubGlobal('document', { ...document, querySelectorAll: (selector: string) => selector === 'input[data-download-template]' ? [input] : [] });
   boot(adapter);
   await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
-  nodes.get('dmh-download-editor-open')!.handlers.get('click')!.forEach(fn => fn({}));
+  nodes.get('dmh-download-settings-templates')!.handlers.get('click')!.forEach(fn => fn({}));
   input.value = '  ';
   input.handlers.get('input')!.forEach(fn => fn({}));
   expect(input.setCustomValidity).toHaveBeenLastCalledWith('');

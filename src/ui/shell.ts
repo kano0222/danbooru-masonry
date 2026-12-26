@@ -64,7 +64,7 @@ export function renderShell(state: AppState): void {
               </div>`,
   ).join('');
   document.body.innerHTML = `
-    <div id="dmh-app" lang="${getLanguage()}" data-card-size="${cardSize}" data-show-thumbnail-info="${state.showThumbnailInfo}" data-show-thumbnail-buttons="${state.showThumbnailButtons}">
+    <div id="dmh-app" lang="${getLanguage()}" data-card-size="${cardSize}" data-show-thumbnail-buttons="${state.showThumbnailButtons}" data-show-downloaded="${state.showDownloaded}" data-show-thumbnail-info="${state.showThumbnailInfo}">
       <header class="dmh-topbar" id="dmh-topbar">
         <div class="dmh-toolbar-content">
           <div class="dmh-brand">
@@ -117,12 +117,11 @@ export function renderShell(state: AppState): void {
       <div id="dmh-selection-bar" role="group" ${attributeMarkup('aria-label', '批量下载')} hidden>
         <div class="dmh-selection-stats" role="status" aria-live="polite">
           <span id="dmh-selection-count"></span>
-          <small id="dmh-selection-details" hidden></small>
         </div>
         <button type="button" id="dmh-selection-all" aria-keyshortcuts="Control+A Meta+A" ${attributeMarkup('title', '全选已加载（Ctrl / ⌘ + A）')}>${textMarkup('全选')}</button>
         <button type="button" id="dmh-selection-invert" aria-keyshortcuts="I" ${attributeMarkup('title', '反选已加载（I）')}>${textMarkup('反选')}</button>
         <button type="button" id="dmh-selection-clear" disabled>${textMarkup('清空')}</button>
-        <div class="dmh-split"><button type="button" id="dmh-selection-download" disabled>${icons.download}<span id="dmh-selection-label"></span></button>
+        <div class="dmh-split" id="dmh-selection-submit"><button type="button" id="dmh-selection-download" disabled>${icons.download}<span id="dmh-selection-label"></span></button>
           <button type="button" id="dmh-selection-options" disabled aria-haspopup="dialog" ${attributeMarkup('aria-label', '下载方式')}>▾</button></div>
         <button type="button" id="dmh-selection-exit" ${attributeMarkup('aria-label', '退出多选')} ${attributeMarkup('title', '退出多选')}>${icons.close}</button>
       </div>
@@ -177,7 +176,7 @@ ${cardSizeOptions}
             </section>
             <section class="dmh-setting-section">
               <div class="dmh-setting-row">
-                <span class="dmh-setting-copy"><span class="dmh-setting-label" data-i18n="显示缩略图操作按钮">${t("显示缩略图操作按钮")}</span><span class="dmh-setting-help" data-i18n="在图片卡片上显示收藏和下载按钮">${t("在图片卡片上显示收藏和下载按钮")}</span></span>
+                <span class="dmh-setting-copy"><span class="dmh-setting-label" data-i18n="显示缩略图操作按钮">${t("显示缩略图操作按钮")}</span><span class="dmh-setting-help" data-i18n="在图片卡片上显示来源和下载按钮">${t("在图片卡片上显示来源和下载按钮")}</span></span>
                 <label class="dmh-setting-switch" ${attributeMarkup("aria-label", "显示缩略图操作按钮")}>
                   <input id="dmh-show-thumbnail-buttons" type="checkbox" ${state.showThumbnailButtons ? 'checked' : ''}>
                   <span class="dmh-setting-switch-track" aria-hidden="true"></span>
@@ -266,7 +265,6 @@ ${cardSizeOptions}
           <section class="dmh-settings-group" aria-labelledby="dmh-settings-other-title">
             <h3 class="dmh-settings-group-title" id="dmh-settings-other-title" data-i18n="其他">${t("其他")}</h3>
             <button class="dmh-setting-editor-button" id="dmh-blacklist-editor-open" type="button" aria-haspopup="dialog" aria-controls="dmh-blacklist-editor"><span class="dmh-setting-copy"><span data-i18n="Danbooru 黑名单规则">${t("Danbooru 黑名单规则")}</span><span class="dmh-setting-help" data-i18n="编辑用于过滤图片的原站规则">${t("编辑用于过滤图片的原站规则")}</span></span><span aria-hidden="true">›</span></button>
-            <button class="dmh-setting-editor-button" id="dmh-download-editor-open" type="button" aria-haspopup="dialog" aria-controls="dmh-download-editor"><span class="dmh-setting-copy"><span data-i18n="下载文件名模板">${t("下载文件名模板")}</span><span class="dmh-setting-help" data-i18n="按图片来源自定义下载文件名">${t("按图片来源自定义下载文件名")}</span></span><span aria-hidden="true">›</span></button>
           </section>
         </div>
         <div class="dmh-settings-footer">
@@ -380,6 +378,11 @@ ${cardSizeOptions}
           </div>
         </div>
       </dialog>
+      <div id="dmh-download-notice" popover="manual" hidden>
+        <div role="status" aria-live="polite"><strong></strong><small dir="auto"></small></div>
+        <button type="button" id="dmh-notice-tasks" class="dmh-template-reset" hidden>${textMarkup('查看任务')}</button>
+        <button type="button" class="dmh-icon-button" ${attributeMarkup('aria-label', '关闭')}>${icons.close}</button>
+      </div>
       <div class="dmh-snackbar" id="dmh-snackbar" role="status" aria-live="polite"></div>
     </div>
   `;

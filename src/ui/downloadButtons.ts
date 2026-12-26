@@ -43,11 +43,11 @@ export function describeDownloadProgress(progress: DownloadProgress) {
 export function updateDownloadButton(button: HTMLElement, postId: string): void {
   const archive = downloads.archiveProgress(postId);
   const loading = !!archive || downloads.isDownloading(postId);
-  const downloaded = !loading && downloads.has(postId);
-  const failed = !downloaded && !loading && downloads.failures.has(postId);
+  const failed = !loading && downloads.failures.has(postId);
+  const downloaded = !loading && !failed && downloads.has(postId);
   const iconState = downloaded ? 'downloaded' : loading ? 'loading' : failed ? 'failed' : 'idle';
   const progress = archive ?? (loading ? downloads.getDownloadProgress(postId, true) : undefined);
-  const label = progress ? describeDownloadProgress(progress) : failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '已下载，点击重新下载' : '下载原图';
+  const label = progress ? describeDownloadProgress(progress) : failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '重新下载' : '下载原图';
   const data = button.dataset;
   if (!!archive !== (data.archiveBusy === 'true')) {
     data.archiveBusy = String(!!archive);
@@ -60,7 +60,10 @@ export function updateDownloadButton(button: HTMLElement, postId: string): void 
   data.downloadLabel = label;
   const hadRing = data.downloadPhase !== undefined;
   if (previous !== iconState || hadRing !== Boolean(progress)) {
-    button.innerHTML = downloaded ? icons.downloaded : failed ? icons.downloadFailed : progress ? icons.downloadProgress : icons.download;
+    const card = data.cardAction === 'download';
+    const arrow = card ? icons.cardDownload : icons.download;
+    const check = card ? icons.cardDownloaded : icons.downloaded;
+    button.innerHTML = downloaded ? check + arrow : failed ? icons.downloadFailed : progress ? icons.downloadProgress : arrow;
     data.downloadIconState = iconState;
     button.classList.toggle('dmh-downloaded', downloaded);
     button.classList.toggle('dmh-download-loading', loading);

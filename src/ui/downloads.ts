@@ -1,10 +1,12 @@
 import type { Post } from '../adapters/types';
-import type { AppState } from '../core/state';
+import { downloadNotice, notifyBatch, notifyFile } from './downloadNotice';
+import { saveShowDownloaded, saveSkipDownloaded, saveBatchZip, type AppState } from '../core/state';
 import { DIRECTORY_RESTORE_ERROR, DirectoryAccessError, downloads } from '../core/downloads';
 import { buildDownloadFilename, openPostInViewer, showExternalViewerPost, showSnackbar, updateHistoryNavigation } from '../core/viewer';
 import { HistorySequence } from '../core/historySequence';
 import { createDownloadSelection } from './downloadSelection';
-import { canSelectDownload, DownloadScope } from '../core/downloadScope';
+import { sharedHistoryHost } from '../core/sharedHistory';
+import { DownloadScope } from '../core/downloadScope';
 import { escapeHtml } from '../utils/escape';
 import { icons } from './icons';
 import { attributeMarkup, textMarkup, localizeText, localizeAttribute, getLanguage, t } from './i18n';
@@ -30,42 +32,33 @@ export function renderDownloadPanel(state?: AppState): string {
     </div>
     <div class="dmh-settings-editor-content dmh-download-content" id="dmh-download-content">
       <section class="dmh-download-pane" id="dmh-download-pane-manager" role="tabpanel" aria-labelledby="dmh-download-tab-manager" data-download-pane="manager" tabindex="0">
-        <section class="dmh-settings-group" id="dmh-download-tasks" aria-labelledby="dmh-download-tasks-title" hidden>
-          <h3 class="dmh-settings-group-title" id="dmh-download-tasks-title">${textMarkup('下载任务')} <small id="dmh-download-task-count"></small></h3>
-          <ul id="dmh-download-task-list"></ul>
-          <button class="dmh-template-reset" id="dmh-download-tasks-more" type="button">${textMarkup('显示更多')}</button>
-        </section>
         <div class="dmh-settings-group dmh-destination-summary">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>
+          </svg>
           <div>
-            <span class="dmh-setting-help">${textMarkup('保存位置')}</span>
             <p class="dmh-download-directory" id="dmh-directory-summary" dir="auto"></p>
+            <span class="dmh-setting-help" id="dmh-summary-kind">${textMarkup('保存位置')}</span>
           </div>
           <button class="dmh-template-reset" id="dmh-edit-directory" type="button" aria-controls="dmh-download-pane-settings" ${attributeMarkup('aria-label', '修改保存位置')}>${textMarkup('修改')}</button>
         </div>
-        <section class="dmh-settings-group" aria-labelledby="dmh-batch-title">
-          <h3 class="dmh-settings-group-title" id="dmh-batch-title">${textMarkup('批量下载')}</h3>
-          <p class="dmh-setting-help">${textMarkup('仅下载当前搜索中已加载的可用文件，自动跳过已下载和进行中的任务。')}</p>
-          <p class="dmh-setting-help">${textMarkup('多选时按住 Shift 点击可连续选择或取消。Ctrl / ⌘ + A 全选，I 反选，Esc 退出。按住 Alt 点击图片，或聚焦勾选框后按 Enter 即可预览。')}</p>
-          <div class="dmh-download-controls">
-            <button class="dmh-template-reset" id="dmh-select-downloads" type="button">${textMarkup('选择图片')}</button>
-            <button class="dmh-template-reset" id="dmh-select-all-downloads" type="button">${textMarkup('全选已加载')}</button>
-            <button class="dmh-template-reset" id="dmh-clear-download-selection" type="button">${textMarkup('取消选择')}</button>
+        <div id="dmh-empty-tasks" hidden>
+          ${icons.download}
+          <strong>${textMarkup('尚无下载任务')}</strong>
+          <span class="dmh-setting-help">${textMarkup('选择图片即可批量下载')}</span>
+          <button class="dmh-template-reset" id="dmh-select-downloads" type="button">${textMarkup('选择图片')}</button>
+        </div>
+        <section class="dmh-settings-group" id="dmh-download-tasks" aria-labelledby="dmh-download-tasks-title" hidden>
+          <div class="dmh-queue-row">
+            <h3 class="dmh-settings-group-title" id="dmh-download-tasks-title">${textMarkup('下载任务')} <small id="dmh-download-task-count"></small></h3>
+            <button class="dmh-template-reset" id="dmh-batch-stop" type="button" hidden>${textMarkup('停止队列')}</button>
           </div>
-          <div class="dmh-batch-summary" role="status">
-            <span id="dmh-download-selection-count"></span>
-            <span id="dmh-download-loaded-count"></span>
-          </div>
-          <div class="dmh-download-controls">
-            <div class="dmh-split"><button class="dmh-blacklist-save" id="dmh-batch-selected" type="button">${textMarkup('下载已选')}</button>
-              <button type="button" class="dmh-blacklist-save" id="dmh-selected-options" aria-haspopup="dialog" ${attributeMarkup('aria-label', '已选下载方式')}>▾</button></div>
-            <div class="dmh-split"><button class="dmh-blacklist-save" id="dmh-batch-loaded" type="button" aria-haspopup="dialog" aria-controls="dmh-batch-confirm">${textMarkup('下载已加载')}</button>
-              <button type="button" class="dmh-blacklist-save" id="dmh-loaded-options" aria-haspopup="dialog" ${attributeMarkup('aria-label', '已加载下载方式')}>▾</button></div>
-            <button class="dmh-template-reset" id="dmh-batch-stop" type="button">${textMarkup('停止队列')}</button>
-          </div>
-          <div class="dmh-download-progress">
+          <div class="dmh-download-progress" id="dmh-queue-summary" hidden>
             <p class="dmh-setting-help dmh-download-status" id="dmh-batch-status" role="status" aria-live="polite"></p>
             <progress id="dmh-batch-progress" max="1" value="0" ${attributeMarkup('aria-label', '下载进度')}></progress>
           </div>
+          <ul id="dmh-download-task-list"></ul>
+          <button class="dmh-template-reset" id="dmh-download-tasks-more" type="button">${textMarkup('显示更多')}</button>
         </section>
         <section class="dmh-settings-group" id="dmh-archive-failure" hidden>
           <h3 class="dmh-settings-group-title">${textMarkup('压缩包未保存')}</h3>
@@ -85,23 +78,24 @@ export function renderDownloadPanel(state?: AppState): string {
         </section>
       </section>
       <section class="dmh-download-pane" id="dmh-download-pane-history" role="tabpanel" aria-labelledby="dmh-download-tab-history" data-download-pane="history" tabindex="0" hidden>
-        <section class="dmh-settings-group" aria-labelledby="dmh-history-title">
-          <h3 class="dmh-settings-group-title" id="dmh-history-title">${textMarkup('下载记录')}</h3>
-          <div class="dmh-download-controls">
-            <button class="dmh-template-reset" id="dmh-export-downloads" type="button">${textMarkup('导出记录')}</button>
-            <button class="dmh-template-reset" id="dmh-import-downloads" type="button">${textMarkup('导入记录')}</button>
-            <button class="dmh-template-reset dmh-download-danger" id="dmh-clear-downloads" type="button">${textMarkup('清空记录')}</button>
-            <input id="dmh-import-download-file" type="file" accept=".json,application/json" hidden>
+        <div class="dmh-settings-group">
+          <div class="dmh-history-tools">
+            <label class="dmh-history-search">
+              <input id="dmh-download-history-search" type="search" ${attributeMarkup('aria-label', '搜索下载记录')} ${attributeMarkup('placeholder', '图片 ID、文件名或压缩包名称')}>
+            </label>
+            <button class="dmh-template-reset" id="dmh-history-actions" type="button" popovertarget="dmh-history-menu" ${attributeMarkup('aria-label', '记录操作')} ${attributeMarkup('title', '记录操作')}>•••</button>
+            <div id="dmh-history-menu" popover>
+              <button class="dmh-template-reset" id="dmh-export-downloads" type="button">${textMarkup('导出记录')}</button>
+              <button class="dmh-template-reset" id="dmh-import-downloads" type="button">${textMarkup('导入记录')}</button>
+              <button class="dmh-template-reset dmh-download-danger" id="dmh-clear-downloads" type="button">${textMarkup('清空记录')}</button>
+              <input id="dmh-import-download-file" type="file" accept=".json,application/json" hidden>
+            </div>
           </div>
-          <label class="dmh-history-search" for="dmh-download-history-search">
-            <span class="dmh-setting-label">${textMarkup('搜索下载记录')}</span>
-            <input id="dmh-download-history-search" type="search" ${attributeMarkup('placeholder', '图片 ID 或文件名')}>
-          </label>
           ${renderHistoryList()}
-        </section>
+        </div>
       </section>
       <section class="dmh-download-pane" id="dmh-download-pane-settings" role="tabpanel" aria-labelledby="dmh-download-tab-settings" data-download-pane="settings" tabindex="0" hidden>
-        <section class="dmh-settings-group" aria-labelledby="dmh-destination-title">
+        <section class="dmh-settings-group dmh-folder-settings" aria-labelledby="dmh-destination-title">
           <h3 class="dmh-settings-group-title" id="dmh-destination-title">${textMarkup('保存位置')}</h3>
           <p id="dmh-download-directory" class="dmh-download-directory" dir="auto"></p>
           <p class="dmh-setting-help" id="dmh-directory-status" role="status"></p>
@@ -113,16 +107,34 @@ export function renderDownloadPanel(state?: AppState): string {
           <p class="dmh-setting-help" id="dmh-directory-warning" role="alert"></p>
           <p class="dmh-setting-help" id="dmh-directory-hint"></p>
         </section>
-        <button class="dmh-setting-editor-button" id="dmh-download-settings-templates" type="button" aria-haspopup="dialog" aria-controls="dmh-download-editor">
-          <span class="dmh-setting-copy">
-            <span>${textMarkup('下载文件名模板')}</span>
-            <span class="dmh-setting-help">${textMarkup('按图片来源自定义下载文件名')}</span>
-          </span>
-          <span aria-hidden="true">›</span>
-        </button>
         <section class="dmh-settings-group" id="dmh-download-ugoira" aria-labelledby="dmh-download-ugoira-title">
-          <h3 class="dmh-settings-group-title" id="dmh-download-ugoira-title">${textMarkup('动图下载')}</h3>
+          <h3 class="dmh-settings-group-title" id="dmh-download-ugoira-title">${textMarkup('下载方式')}</h3>
+          <div class="dmh-setting-row">
+            <span class="dmh-setting-label" id="dmh-batch-mode-label">${textMarkup('批量下载方式')}</span>
+            <div class="dmh-download-choices" id="dmh-batch-mode" role="radiogroup" aria-labelledby="dmh-batch-mode-label">
+              <label><input type="radio" name="dmh-batch-mode" value="individual"${state?.batchZip ? '' : ' checked'}>${textMarkup('逐个下载')}</label>
+              <label><input type="radio" name="dmh-batch-mode" value="zip"${state?.batchZip ? ' checked' : ''}>${textMarkup('打包为 ZIP')}</label>
+            </div>
+          </div>
+          <div class="dmh-setting-row">
+            <span class="dmh-setting-copy"><span class="dmh-setting-label">${textMarkup('跳过已下载的图片')}</span>
+              <span class="dmh-setting-help">${textMarkup('仅限批量下载')}</span></span>
+            <label class="dmh-setting-switch" ${attributeMarkup('aria-label', '跳过已下载的图片')}>
+              <input id="dmh-skip-downloaded" type="checkbox" ${state?.skipDownloaded ? 'checked' : ''}>
+              <span class="dmh-setting-switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="dmh-setting-row">
+            <span class="dmh-setting-label">${textMarkup('显示已下载标记')}</span>
+            <label class="dmh-setting-switch" ${attributeMarkup('aria-label', '显示已下载标记')}>
+              <input id="dmh-show-downloaded" type="checkbox" ${state?.showDownloaded !== false ? 'checked' : ''}>
+              <span class="dmh-setting-switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
           ${state ? `<div class="dmh-ugoira-settings">${renderUgoiraSettings(state.ugoiraConvert)}</div>` : ''}
+          <button class="dmh-setting-editor-button" id="dmh-download-settings-templates" type="button" aria-haspopup="dialog" aria-controls="dmh-download-editor">
+            <span>${textMarkup('下载文件名模板')}</span><span aria-hidden="true">›</span>
+          </button>
         </section>
       </section>
       <p class="dmh-download-error" id="dmh-download-error" role="status" aria-live="polite"></p>
@@ -134,16 +146,16 @@ export function renderDownloadPanel(state?: AppState): string {
   </dialog>
   <dialog id="dmh-batch-confirm" class="dmh-settings-editor" aria-labelledby="dmh-confirm-title">
     <div class="dmh-settings-editor-content">
-      <h2 id="dmh-confirm-title">${textMarkup('下载已加载的图片？')}</h2>
+      <h2 id="dmh-confirm-title">${textMarkup('打包为 ZIP')}</h2>
       <dl>
         <dt>${textMarkup('可下载总数')}</dt><dd id="dmh-confirm-total"></dd>
         <dt>${textMarkup('已下载')}</dt><dd id="dmh-confirm-saved"></dd>
         <dt>${textMarkup('正在下载')}</dt><dd id="dmh-confirm-running"></dd>
         <dt>${textMarkup('等待下载')}</dt><dd id="dmh-confirm-queued"></dd>
-        <dt id="dmh-confirm-count-label">${textMarkup('预计新增下载')}</dt><dd id="dmh-confirm-pending"></dd>
+        <dt id="dmh-confirm-count-label">${textMarkup('本次打包')}</dt><dd id="dmh-confirm-pending"></dd>
         <dt>${textMarkup('保存位置')}</dt><dd id="dmh-confirm-directory"></dd>
       </dl>
-      <div id="dmh-zip-fields" hidden>
+      <div id="dmh-zip-fields">
         <label><input type="text" id="dmh-zip-name" maxlength="120" ${attributeMarkup('aria-label', '压缩包名称')}>.zip</label>
         <label><input type="checkbox" id="dmh-zip-saved">${textMarkup('包含已下载的帖子')}</label>
         <small id="dmh-zip-format"></small>
@@ -165,6 +177,27 @@ export function bindDownloadPanel(state: AppState): void {
   const selection = createDownloadSelection(state);
   state.downloadSelection = selection;
   selection.setBusy(downloads.batch.running);
+  const skip = get<HTMLInputElement>('dmh-skip-downloaded');
+  skip?.addEventListener('change', () => {
+    state.skipDownloaded = skip.checked;
+    saveSkipDownloaded(skip.checked);
+  });
+  const marker = get<HTMLInputElement>('dmh-show-downloaded');
+  marker?.addEventListener('change', () => {
+    state.showDownloaded = marker.checked;
+    saveShowDownloaded(marker.checked);
+    const app = get('dmh-app');
+    if (app) app.dataset.showDownloaded = String(marker.checked);
+  });
+  get('dmh-batch-mode')?.addEventListener('change', event => {
+    state.batchZip = (event.target as HTMLInputElement).value === 'zip';
+    saveBatchZip(state.batchZip);
+    selection.updateCount();
+  });
+  const menu = get('dmh-history-menu');
+  menu?.addEventListener('click', event => {
+    if ((event.target as Element).closest('button')) menu.hidePopover();
+  });
   let preparingBatch = false;
   const updateToolbar = bindDownloadToolbar(opener, dialog);
   const tasks = bindDownloadTasks(id => state.adapter.getPostUrl(id));
@@ -193,9 +226,9 @@ export function bindDownloadPanel(state: AppState): void {
       if (selected && focus) tab.focus();
     }
     for (const pane of panes) pane.hidden = pane.dataset.downloadPane !== activeTab;
-    if (dialog.open && name === 'manager') tasks?.render();
+    if (dialog.open && name === 'manager') tasks?.render(preparingBatch);
     if (dialog.open && name === 'history') history.render();
-    if (dialog.open) directory.render(name === 'settings', preparingBatch || downloads.batch.running);
+    if (dialog.open) directory.render(name !== 'history', preparingBatch || downloads.batch.running);
   };
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => {
@@ -219,40 +252,40 @@ export function bindDownloadPanel(state: AppState): void {
     render();
   });
   selectTab(activeTab);
+  get('dmh-notice-tasks')?.addEventListener('click', () => {
+    selectTab('manager');
+    if (!dialog.open) dialog.showModal();
+    if (content) content.scrollTop = 0;
+    render();
+  });
   get('dmh-edit-directory')?.addEventListener('click', () => selectTab('settings', true));
   const error = (cause: unknown) => {
     if (cause instanceof Error && cause.name === 'AbortError') return;
     const message = cause instanceof Error ? cause.message : String(cause);
     const output = get('dmh-download-error');
     if (output && !(cause instanceof DirectoryAccessError)) output.textContent = t(message);
-    showSnackbar(t(message));
+    if (downloads.archiveFailure || downloads.failures.size) downloadNotice(t(message), '', true);
+    else showSnackbar(t(message));
   };
   const run = (action: () => Promise<unknown>) => {
     const output = get('dmh-download-error');
     if (output) output.textContent = '';
     void action().catch(error);
   };
-  let countedPosts: Post[] | undefined;
-  let countedLength = -1;
-  const loadedScope = new DownloadScope(downloads);
   const confirm = get<HTMLDialogElement>('dmh-batch-confirm');
   const start = get<HTMLButtonElement>('dmh-confirm-start');
   const zipName = get<HTMLInputElement>('dmh-zip-name');
   const include = get<HTMLInputElement>('dmh-zip-saved');
-  let preview: { zip?: boolean; selected?: boolean; source: Post[]; token: number; posts: Post[]; scope: DownloadScope } | undefined;
+  let preview: { source: Post[]; token: number; posts: Post[]; scope: DownloadScope } | undefined;
   const setLabel = (id: string, label: string) => {
     const element = get(id);
     if (element && element.dataset.i18n !== label) localizeText(element, label);
   };
   const renderPreview = () => {
     if (!preview || !confirm) return;
-    const { scope, source, token, zip } = preview;
-    const count = scope.pending + (zip && include?.checked ? scope.downloaded : 0);
-    const fields = get('dmh-zip-fields');
-    if (fields) fields.hidden = !zip;
-    setLabel('dmh-confirm-title', zip ? '打包为 ZIP' : '下载已加载的图片？');
-    setLabel('dmh-confirm-count-label', zip ? '本次打包' : '预计新增下载');
-    if (zip) setLabel('dmh-zip-format', '动图格式 · ' + downloads.ugoiraSettings.format.toUpperCase());
+    const { scope, source, token } = preview;
+    const count = scope.pending + (include?.checked ? scope.downloaded : 0);
+    setLabel('dmh-zip-format', '动图格式 · ' + downloads.ugoiraSettings.format.toUpperCase());
     if (source !== state.posts || token !== state.requestToken) {
       confirm.close();
       return;
@@ -266,12 +299,13 @@ export function bindDownloadPanel(state: AppState): void {
     }
     setLabel('dmh-confirm-note', downloads.directoryRestoreFailed ? DIRECTORY_RESTORE_ERROR : downloads.directoryName
       ? '开始前可能需要授权写入此文件夹。'
-      : zip ? '浏览器下载限 256 MiB。大文件请使用自定义文件夹。' : '浏览器可能会询问是否允许下载多个文件。');
-    setLabel('dmh-confirm-start', zip ? `打包 ${count} 张` : `下载 ${count} 张`);
-    if (start) start.disabled = !count || (!!zip && !zipName?.value.trim()) || downloads.batch.running || preparingBatch;
+      : '浏览器下载限 256 MiB。大文件请使用自定义文件夹。');
+    setLabel('dmh-confirm-start', `打包 ${count} 张`);
+    if (start) start.disabled = !count || !zipName?.value.trim() || downloads.batch.running || preparingBatch;
   };
   let failureLimit = FAILURE_PAGE_SIZE;
   let failureCount = -1;
+  let archiveFailed = false;
   let failuresDirty = true;
   let renderedBatchRunning = false;
   let renderedLanguage = getLanguage();
@@ -298,9 +332,10 @@ export function bindDownloadPanel(state: AppState): void {
   };
   // 角标与工具栏提示常驻，弹窗关闭时也要同步，用户才能看到失败数量。
   const updateFailureBadge = () => {
-    const count = downloads.failures.size;
-    if (failureCount === count) return;
+    const count = downloads.failures.size + Number(!!downloads.archiveFailure);
+    if (failureCount === count && archiveFailed === !!downloads.archiveFailure) return;
     failureCount = count;
+    archiveFailed = !!downloads.archiveFailure;
     failuresDirty = true;
     const badge = ensureFailureBadge();
     if (badge) {
@@ -308,7 +343,7 @@ export function bindDownloadPanel(state: AppState): void {
       badge.hidden = count === 0;
     }
     if (typeof opener.setAttribute === 'function') {
-      const label = count ? `下载管理，${count} 张下载失败` : '下载管理';
+      const label = archiveFailed ? `下载管理，${count} 个任务失败（含 ZIP）` : count ? `下载管理，${count} 张下载失败` : '下载管理';
       localizeAttribute(opener, 'aria-label', label);
       localizeAttribute(opener, 'data-dmh-tooltip', label);
     }
@@ -325,7 +360,7 @@ export function bindDownloadPanel(state: AppState): void {
     failureList.innerHTML = entries.slice(0, failureLimit).map(failure => {
       const url = state.adapter.getPostUrl(failure.id);
       // 批量队列可能还在执行其他图片；是否禁用只看这一张是否正在重试下载。
-      const disabled = downloads.isDownloading(failure.id) || (!!downloads.archive && downloads.isQueued(failure.id));
+      const disabled = downloads.isDownloading(failure.id) || downloads.isQueued(failure.id);
       return `<li><a target="_blank" rel="noopener noreferrer" href="${escapeHtml(url)}">#${escapeHtml(failure.id)}</a><div><span>${escapeHtml(failure.filename)}</span><small>${escapeHtml(t(failure.message))}</small></div><span class="dmh-download-failure-actions"><button class="dmh-template-reset dmh-download-retry" type="button" data-dmh-retry-failed="${escapeHtml(failure.id)}"${disabled ? ' disabled' : ''}>${escapeHtml(t('重试'))}</button><button class="dmh-template-reset dmh-download-dismiss" type="button" data-dmh-dismiss-failed="${escapeHtml(failure.id)}" ${attributeMarkup('aria-label', '忽略下载失败')}${disabled ? ' disabled' : ''}>${escapeHtml(t('忽略'))}</button></span></li>`;
     }).join('');
     if (failureMore) failureMore.hidden = entries.length <= failureLimit;
@@ -335,17 +370,6 @@ export function bindDownloadPanel(state: AppState): void {
     if (!dialog.open) return;
     if (activeTab === 'manager') tasks?.render();
     renderFailures();
-    if (countedPosts !== state.posts || countedLength !== state.posts.length) {
-      if (countedPosts === state.posts && countedLength < state.posts.length) {
-        for (let i = countedLength; i < state.posts.length; i++) {
-          const post = state.posts[i];
-          if (canSelectDownload(post)) loadedScope.add(post.id);
-        }
-      } else loadedScope.reset(state.posts);
-      countedPosts = state.posts;
-      countedLength = state.posts.length;
-    }
-    const picked = selection.scope;
     const busy = preparingBatch || downloads.batch.running || directory.busy;
     const failedZip = downloads.archiveFailure;
     const failure = get('dmh-archive-failure');
@@ -356,22 +380,8 @@ export function bindDownloadPanel(state: AppState): void {
       const retry = get<HTMLButtonElement>('dmh-archive-retry');
       if (retry) retry.disabled = busy;
     }
-    const breakdown = (scope: DownloadScope) =>
-      `已下载 ${scope.downloaded} · 进行中 ${scope.running} · 等待 ${scope.queued} · 新增 ${scope.pending}`;
-    setLabel('dmh-download-selection-count', `已选 ${picked.size} 张 · ${breakdown(picked)}`);
-    setLabel('dmh-download-loaded-count', `已加载 ${loadedScope.size} 张 · ${breakdown(loadedScope)}`);
-    setLabel('dmh-batch-selected', `下载已选（${picked.pending}）`);
-    setLabel('dmh-batch-loaded', `下载已加载（${loadedScope.pending}）`);
     renderPreview();
-    directory.render(activeTab === 'settings', preparingBatch || downloads.batch.running);
-    const selected = get<HTMLButtonElement>('dmh-batch-selected');
-    if (selected) selected.disabled = busy || !picked.pending;
-    const loaded = get<HTMLButtonElement>('dmh-batch-loaded');
-    for (const [key, scope] of [['selected', picked], ['loaded', loadedScope]] as const) {
-      const button = get<HTMLButtonElement>('dmh-' + key + '-options');
-      if (button) button.disabled = busy || !(scope.pending + scope.downloaded);
-    }
-    if (loaded) loaded.disabled = busy || !loadedScope.pending;
+    directory.render(activeTab !== 'history', preparingBatch || downloads.batch.running);
     const stop = get<HTMLButtonElement>('dmh-batch-stop');
     if (stop) stop.disabled = !downloads.batch.running || downloads.batch.stopping ||
       (!!downloads.archive && downloads.getDownloadTask('zip')?.progress.phase === 'saving');
@@ -380,20 +390,34 @@ export function bindDownloadPanel(state: AppState): void {
       if (button) button.disabled = busy;
     }
     const batch = downloads.batch;
+    const summary = get('dmh-queue-summary');
+    if (summary) summary.hidden = !batch.running && !preparingBatch;
+    const empty = get('dmh-empty-tasks');
+    if (empty) empty.hidden = batch.running || preparingBatch || downloads.hasActiveDownloads ||
+      !!failedZip || downloads.failures.size > 0;
+    if (stop) stop.hidden = !batch.running;
     const status = get('dmh-batch-status');
     const processed = downloads.batchProcessed;
     if (status) {
-      const unsaved = downloads.archiveUnsaved ? ` · ${t('未保存')} ${downloads.archiveUnsaved}` : '';
-      const ignored = batch.ignored ? ` · ${t('忽略')} ${batch.ignored}` : '';
-      const canceled = batch.canceled ? ` · ${t('已取消')} ${batch.canceled}` : '';
+      const phase = !batch.running ? '队列已结束' : batch.stopping ? '正在停止' : downloads.archive ? '打包为 ZIP' : '正在下载';
+      const stats = [
+        t(phase), `${processed}/${batch.total}`,
+        batch.skipped && `${t('跳过')} ${batch.skipped}`,
+        batch.failed && `${t('失败')} ${batch.failed}`,
+        batch.ignored && `${t('忽略')} ${batch.ignored}`,
+        batch.canceled && `${t('已取消')} ${batch.canceled}`,
+        downloads.archiveUnsaved && `${t('未保存')} ${downloads.archiveUnsaved}`,
+      ];
       status.textContent = preparingBatch && !batch.running
         ? t(downloads.directoryName ? '等待文件夹授权…' : '准备中…')
-        : batch.total
-        ? `${t(batch.running ? (batch.stopping ? '正在停止' : downloads.archive ? '打包为 ZIP' : '正在下载') : '队列已结束')} · ${processed}/${batch.total} · ${t('跳过')} ${batch.skipped} · ${t('失败')} ${batch.failed}${ignored}${canceled}${unsaved}`
-        : t('尚无下载任务');
+        : batch.total ? stats.filter(Boolean).join(' · ') : t('尚无下载任务');
     }
     const progress = get<HTMLProgressElement>('dmh-batch-progress');
-    if (progress) { progress.max = batch.total || 1; progress.value = processed; }
+    if (progress) {
+      progress.hidden = !batch.running || !batch.total;
+      progress.max = batch.total || 1;
+      progress.value = processed;
+    }
     const warning = get('dmh-download-error');
     if (warning && downloads.persistenceError) warning.textContent = t(downloads.persistenceError);
     if (activeTab === 'history') history.render();
@@ -403,26 +427,41 @@ export function bindDownloadPanel(state: AppState): void {
     selectTab('history');
     if (!dialog.open) dialog.showModal();
     render();
+    if (dialog.dataset.previewTransition) {
+      void dialog.offsetWidth;
+      delete dialog.dataset.previewTransition;
+    }
   };
   opener.addEventListener('click', () => {
+    delete dialog.dataset.previewTransition;
     history.reopen();
     if (downloads.batch.running || downloads.getDownloadTasks(0).active.length) {
       selectTab('manager');
       if (content) content.scrollTop = 0;
     }
     dialog.showModal();
-    countedPosts = undefined;
     render();
   });
   get('dmh-download-manager-close')?.addEventListener('click', () => dialog.close());
+  // 只有按下和松开都在遮罩上时才关闭，保留窗口内选中文字、拖动滚动条的操作。
+  const onBackdrop = (event: MouseEvent) => {
+    if (event.target !== dialog) return false;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener('pointerdown', event => {
+    pressedOutside = event.button === 0 && onBackdrop(event);
+  });
+  dialog.addEventListener('click', event => {
+    if (pressedOutside && onBackdrop(event)) dialog.close();
+    pressedOutside = false;
+  });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     cancelPending();
     directory.render(false, preparingBatch || downloads.batch.running);
-    if (confirm?.open && !(preview?.zip && origin === 'selection')) confirm.close();
-    loadedScope.clear();
     tasks?.clear();
-    countedPosts = undefined;
     if (!state.downloadPreview && !options?.open && !confirm?.open &&
         (document.activeElement === document.body || dialog.contains?.(document.activeElement))) opener.focus();
   });
@@ -431,25 +470,24 @@ export function bindDownloadPanel(state: AppState): void {
     selection.enter();
     dialog.close();
   });
-  get('dmh-select-all-downloads')?.addEventListener('click', () => {
-    selection.selectAll();
-    render();
-  });
-  get('dmh-clear-download-selection')?.addEventListener('click', () => {
-    selection.exit();
-    render();
-  });
-  const batch = (confirmed?: Post[], zip?: { name: string; saved: boolean; selected: boolean }) => {
+  const batch = (zip?: { name: string; saved: boolean; posts: Post[]; scope: DownloadScope }) => {
     if (directory.busy || preparingBatch || downloads.batch.running) return;
     const source = state.posts;
-    const posts = confirmed ?? selection.scope.candidates(source);
-    if (!posts.length) return;
+    const includeSaved = zip?.saved ?? !state.skipDownloaded;
+    const scope = zip?.scope ?? selection.scope;
+    const posts = scope.candidates(zip?.posts ?? source, includeSaved);
+    let saved = includeSaved ? 0 : scope.downloaded;
+    const showSkipped = () => downloadNotice(saved ? t(`已跳过 ${saved} 张`) : t('没有需要新增下载的文件。'));
+    if (!posts.length) {
+      showSkipped();
+      return;
+    }
     const revision = selection.revision;
     const token = state.requestToken;
-    const stale = () => source !== state.posts || token !== state.requestToken || ((!confirmed || zip?.selected) && revision !== selection.revision);
+    const stale = () => source !== state.posts || token !== state.requestToken || revision !== selection.revision;
     // 禁用提交按钮后浏览器可能到下一帧才清除焦点。只记录用户随后主动的焦点转移。
-    const submit = get<HTMLButtonElement>(zip ? 'dmh-selection-options' : 'dmh-selection-download');
-    const fromSubmit = (!confirmed || zip?.selected) && !!submit && document.activeElement === submit;
+    const submit = get<HTMLButtonElement>(zip ? zipTrigger : 'dmh-selection-download');
+    const fromSubmit = !!submit && document.activeElement === submit;
     let focusChanged = false;
     const onInteraction = () => { focusChanged = true; };
     if (fromSubmit) {
@@ -475,26 +513,33 @@ export function bindDownloadPanel(state: AppState): void {
     run(async () => {
       try {
         await downloads.ready();
-        if (stale()) return;
+        if (stale() || downloads.batch.running) return;
+        // 确认、恢复历史和授权后逐步收窄范围，不能因其他标签页清空历史而扩大。
+        const eligible = (post: Post) => {
+          if (downloads.isDownloading(post.id) || downloads.isQueued(post.id)) return false;
+          if (includeSaved || !downloads.has(post.id)) return true;
+          saved++;
+          return false;
+        };
+        let pending = posts.filter(eligible);
+        if (!pending.length) return showSkipped();
         if (downloads.directoryName || downloads.directoryRestoreFailed) {
           await downloads.prepareDirectory();
+          if (stale() || downloads.batch.running) return;
+          pending = pending.filter(eligible);
+          if (!pending.length) return showSkipped();
         }
-        if (stale() || downloads.batch.running) return;
-        // 授权期间其他标签页可能已下载部分文件，只允许缩小确认过的范围。
+        if (includeSaved) saved = pending.filter(post => downloads.has(post.id)).length;
         const templates = state.downloadFilenameTemplates;
-        const items = [];
-        for (const post of posts) {
-          if ((!zip?.saved && downloads.has(post.id)) || downloads.isDownloading(post.id) || downloads.isQueued(post.id)) continue;
-          items.push({ post, filename: zip ? buildDownloadFilename(post, templates) : () => buildDownloadFilename(post, templates) });
-        }
-        if (!items.length) {
-          showSnackbar('没有需要新增下载的文件。');
-          return;
-        }
-        const queue = zip ? downloads.downloadArchive(items, zip.name, zip.saved) : downloads.downloadBatch(items);
+        const items = pending.map(post => ({
+          post, filename: zip ? buildDownloadFilename(post, templates) : () => buildDownloadFilename(post, templates),
+        }));
+        if (saved && includeSaved) downloadNotice(t(`下载 ${items.length} 张 · ${saved} 张曾下载过`));
+        const queue = zip ? downloads.downloadArchive(items, zip.name, zip.saved) : downloads.downloadBatch(items, includeSaved);
+        const archive = downloads.archive;
         preparingBatch = false;
         selection.setBusy(downloads.batch.running);
-        if ((!confirmed || zip?.selected) && downloads.batch.running) {
+        if (downloads.batch.running) {
           queued = true;
           const shouldMoveFocus = canMoveFocus();
           removeFocusListener();
@@ -503,9 +548,9 @@ export function bindDownloadPanel(state: AppState): void {
           if (shouldMoveFocus) opener.focus({ preventScroll: true });
         }
         await queue;
-        if (zip && downloads.batch.completed) showSnackbar(downloads.persistenceError || t(`打包完成 · 保存 ${downloads.batch.completed} 项 · 失败 ${downloads.batch.failed} 项`));
+        notifyBatch(archive?.name, includeSaved ? 0 : saved);
       } catch (cause) {
-        if (zip?.selected && exitedRevision === selection.revision && source === state.posts && token === state.requestToken) {
+        if (zip && exitedRevision === selection.revision && source === state.posts && token === state.requestToken) {
           selection.restore(posts);
         }
         throw cause;
@@ -527,79 +572,69 @@ export function bindDownloadPanel(state: AppState): void {
   get('dmh-archive-retry')?.addEventListener('click', () => {
     if (directory.busy || preparingBatch || downloads.batch.running || !downloads.archiveFailure) return;
     run(async () => {
-      await downloads.retryArchive();
-      if (downloads.batch.completed) showSnackbar(downloads.persistenceError || t(`打包完成 · 保存 ${downloads.batch.completed} 项 · 失败 ${downloads.batch.failed} 项`));
+      const retry = downloads.retryArchive();
+      const archive = downloads.archive;
+      await retry;
+      notifyBatch(archive?.name);
     });
-  });
-  get('dmh-selection-download')?.addEventListener('click', () => batch());
-  get('dmh-batch-selected')?.addEventListener('click', () => batch());
-  get('dmh-batch-loaded')?.addEventListener('click', () => {
-    if (!confirm || directory.busy || preparingBatch || downloads.batch.running) return;
-    const posts = state.posts.slice();
-    const scope = new DownloadScope(downloads);
-    scope.reset(posts);
-    preview = { source: state.posts, token: state.requestToken, posts, scope };
-    renderPreview();
-    confirm.showModal();
   });
   const options = get<HTMLDialogElement>('dmh-download-options');
   const individual = get<HTMLButtonElement>('dmh-individual');
-  let origin = '';
-  for (const key of ['selection', 'selected', 'loaded']) {
-    const button = get<HTMLButtonElement>('dmh-' + key + '-options');
-    button?.addEventListener('click', () => {
-      if (!options || !individual) return;
-      origin = key;
-      const scope = key === 'loaded' ? loadedScope : selection.scope;
-      individual.disabled = !scope.pending;
-      const box = button.getBoundingClientRect();
-      options.showModal();
-      options.style.left = Math.max(4, box.right - options.offsetWidth) + 'px';
-      options.style.top = (box.bottom + options.offsetHeight + 6 < innerHeight
-        ? box.bottom + 4 : Math.max(4, box.top - options.offsetHeight - 4)) + 'px';
-    });
-  }
+  let zipTrigger = 'dmh-selection-options';
+  const button = get<HTMLButtonElement>('dmh-selection-options');
+  button?.addEventListener('click', () => {
+    if (!options || !individual) return;
+    individual.disabled = !(selection.scope.pending + selection.scope.downloaded);
+    const box = button.getBoundingClientRect();
+    options.showModal();
+    options.style.left = Math.max(4, box.right - options.offsetWidth) + 'px';
+    options.style.top = (box.bottom + options.offsetHeight + 6 < innerHeight
+      ? box.bottom + 4 : Math.max(4, box.top - options.offsetHeight - 4)) + 'px';
+  });
   options?.addEventListener('keydown', event => event.stopPropagation());
   options?.addEventListener('click', event => { if (event.target === options) options.close(); });
   individual?.addEventListener('click', () => {
     options?.close();
-    if (origin === 'loaded') get('dmh-batch-loaded')?.click();
-    else batch();
+    batch();
   });
-  get('dmh-archive')?.addEventListener('click', () => {
+  const openZip = (trigger: string) => {
+    zipTrigger = trigger;
     options?.close();
     if (!confirm || !zipName || !include || directory.busy || preparingBatch || downloads.batch.running) return;
-    const selected = origin !== 'loaded';
-    const posts = selected ? state.posts.filter(post => selection.scope.has(post.id)) : state.posts.slice();
+    const posts = state.posts.filter(post => selection.scope.has(post.id));
     const scope = new DownloadScope(downloads);
     scope.reset(posts);
-    preview = { zip: true, selected, source: state.posts, token: state.requestToken, posts, scope };
-    include.checked = false;
+    preview = { source: state.posts, token: state.requestToken, posts, scope };
+    include.checked = !state.skipDownloaded;
     const now = new Date();
     zipName.value = 'Danbooru_' + new Date(now.getTime() - now.getTimezoneOffset() * 60000)
       .toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');
     renderPreview();
     confirm.showModal();
+  };
+  get('dmh-archive')?.addEventListener('click', () => openZip('dmh-selection-options'));
+  get('dmh-selection-download')?.addEventListener('click', () => {
+    if (state.batchZip) openZip('dmh-selection-download');
+    else batch();
   });
   include?.addEventListener('change', renderPreview);
   zipName?.addEventListener('input', renderPreview);
   confirm?.addEventListener('keydown', event => event.stopPropagation());
   confirm?.addEventListener('close', () => {
     if (confirm.open) return;
-    if (preview?.zip && !preparingBatch && !downloads.batch.running && document.activeElement === document.body) {
-      get('dmh-' + origin + '-options')?.focus({ preventScroll: true });
+    if (preview && !preparingBatch && !downloads.batch.running && document.activeElement === document.body) {
+      get(zipTrigger)?.focus({ preventScroll: true });
     }
     preview = undefined;
   });
   get('dmh-confirm-cancel')?.addEventListener('click', () => confirm?.close());
   start?.addEventListener('click', () => {
     if (!preview || !confirm?.open) return;
-    const { source, token, posts, scope, zip, selected } = preview;
-    const saved = !!zip && !!include?.checked;
+    const { source, token, posts, scope } = preview;
+    const saved = !!include?.checked;
     confirm.close();
-    if (zip && document.activeElement === document.body) get('dmh-' + origin + '-options')?.focus({ preventScroll: true });
-    if (source === state.posts && token === state.requestToken) batch(scope.candidates(posts, saved),
-      zip ? { name: zipName!.value, saved, selected: !!selected } : undefined);
+    if (document.activeElement === document.body) get(zipTrigger)?.focus({ preventScroll: true });
+    if (source === state.posts && token === state.requestToken) batch({ name: zipName!.value, saved, posts, scope });
   });
   get('dmh-batch-stop')?.addEventListener('click', () => downloads.stopBatch());
   const historyList = get('dmh-download-history');
@@ -649,6 +684,8 @@ export function bindDownloadPanel(state: AppState): void {
           };
         },
       };
+      // 预览往返直接切换，避免滑入时焦点定位改变记录列表的滚动位置。
+      dialog.dataset.previewTransition = 'true';
       dialog.close();
       return true;
     };
@@ -669,8 +706,11 @@ export function bindDownloadPanel(state: AppState): void {
       : null;
     if (!button || button.hasAttribute('disabled')) return;
     const id = button.getAttribute('data-dmh-retry-failed') || '';
-    if (!id || downloads.isDownloading(id) || !downloads.failures.has(id)) return;
-    run(async () => { await downloads.retryFailed(id); render(); });
+    if (!id || downloads.isDownloading(id) || downloads.isQueued(id) || !downloads.failures.has(id)) return;
+    run(async () => {
+      if (await downloads.retryFailed(id) === 'downloaded') notifyFile(id);
+      render();
+    });
   });
   failureList?.addEventListener('click', (event) => {
     const target = event.target as HTMLElement | null;
@@ -697,7 +737,8 @@ export function bindDownloadPanel(state: AppState): void {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   get('dmh-clear-downloads')?.addEventListener('click', () => {
-    if (window.confirm(t('清空下载记录？已保存的文件会保留。'))) run(async () => { await downloads.clearHistory(); render(); });
+    const prompt = sharedHistoryHost() ? '清空四个站点的下载记录？已保存的文件会保留。' : '清空下载记录？已保存的文件会保留。';
+    if (window.confirm(t(prompt))) run(async () => { await downloads.clearHistory(); render(); });
   });
   let scheduledRender = 0;
   downloads.subscribe(change => {
@@ -721,7 +762,6 @@ export function bindDownloadPanel(state: AppState): void {
     if (change) {
       const id = 'postId' in change ? change.postId : undefined;
       selection.refresh(id);
-      if (dialog.open) loadedScope.refresh(id);
       preview?.scope.refresh(id);
       if (!dialog.open) renderPreview();
     }

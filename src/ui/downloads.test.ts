@@ -62,7 +62,6 @@ function setup(posts = [makePost('1'), makePost('2'), makePost('3')]) {
     'dmh-selection-bar',
     'dmh-selection-toggle',
     'dmh-selection-count',
-    'dmh-selection-details',
     'dmh-selection-label',
     'dmh-selection-clear',
     'dmh-selection-download',
@@ -127,7 +126,7 @@ afterEach(() => {
 });
 
 describe('download manager queued counts and refresh', () => {
-  it('shows separate running and queued counts in manager and translates them in English', () => {
+  it('combines active and queued selections and translates the main action', () => {
     const { get, state, opener } = setup();
     vi.spyOn(downloads, 'ready').mockResolvedValue();
     vi.spyOn(downloads, 'has').mockReturnValue(false);
@@ -137,57 +136,48 @@ describe('download manager queued counts and refresh', () => {
     state.downloadSelection!.selectAll();
     opener.dispatchEvent(new Event('click'));
 
-    const selectionText = get('dmh-download-selection-count').textContent;
-    const loadedText = get('dmh-download-loaded-count').textContent;
-    expect(selectionText).toContain('进行中 1 · 等待 1 · 新增 1');
-    expect(loadedText).toContain('进行中 1 · 等待 1 · 新增 1');
-    expect(get('dmh-batch-selected').textContent).toContain('1');
-    expect(get('dmh-batch-loaded').textContent).toContain('1');
-
-    // English translation should not leave any Han characters in manager breakdown.
+    expect(state.downloadSelection!.scope.pending).toBe(1);
+    expect(state.downloadSelection!.scope.running + state.downloadSelection!.scope.queued).toBe(2);
     setLanguage('en');
-    get('dmh-download-selection-count').dataset.i18n = '';
-    get('dmh-download-loaded-count').dataset.i18n = '';
-    opener.dispatchEvent(new Event('click'));
-    expect(get('dmh-download-selection-count').textContent).toContain('Active 1 · Queued 1 · New 1');
-    expect(get('dmh-download-selection-count').textContent).not.toMatch(/\p{Script=Han}/u);
-    expect(get('dmh-download-loaded-count').textContent).not.toMatch(/\p{Script=Han}/u);
+    get('dmh-selection-label').dataset.i18n = '';
+    state.downloadSelection!.selectAll();
+    expect(get('dmh-selection-label').textContent).toBe('Download');
   });
 
-  it('refreshes selection and loaded scopes on batch enqueue, dequeue, removal, and stop/finish', () => {
+  it('refreshes the selection scope on batch enqueue, dequeue, removal, and stop/finish', () => {
     let listener!: Parameters<typeof downloads.subscribe>[0];
     vi.spyOn(downloads, 'ready').mockResolvedValue();
     vi.spyOn(downloads, 'subscribe').mockImplementation((cb) => {
       listener = cb as typeof listener;
       return () => {};
     });
-    const { state: s2, opener: op2, get, flushFrame } = setup();
+    const { state: s2, opener: op2, flushFrame } = setup();
     const isDownloading = vi.spyOn(downloads, 'isDownloading').mockReturnValue(false);
     const isQueued = vi.spyOn(downloads, 'isQueued').mockReturnValue(false);
 
     s2.downloadSelection!.selectAll();
     op2.dispatchEvent(new Event('click'));
-    expect(get('dmh-batch-selected').textContent).toContain('3');
+    expect(s2.downloadSelection!.scope.pending).toBe(3);
 
     // Enqueue 1 (active) + 2, 3 (queued)
     isDownloading.mockImplementation(id => id === '1');
     isQueued.mockImplementation(id => id === '2' || id === '3');
     listener({ queue: true });
     flushFrame();
-    expect(get('dmh-batch-selected').textContent).toContain('0');
+    expect(s2.downloadSelection!.scope.pending).toBe(0);
 
     // Remove queued item '3'
     isQueued.mockImplementation(id => id === '2');
     listener({ postId: '3', queue: true });
     flushFrame();
-    expect(get('dmh-batch-selected').textContent).toContain('1');
+    expect(s2.downloadSelection!.scope.pending).toBe(1);
 
     // Stop / finish
     isDownloading.mockReturnValue(false);
     isQueued.mockReturnValue(false);
     listener({ queue: true });
     flushFrame();
-    expect(get('dmh-batch-selected').textContent).toContain('3');
+    expect(s2.downloadSelection!.scope.pending).toBe(3);
   });
 });
 

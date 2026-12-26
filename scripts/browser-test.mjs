@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+const mirrors = ['safebooru', 'sonohara', 'hijiribe'];
 const cases = {
-  settings, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
+  ...Object.fromEntries(mirrors.map(host => [host, mirror])),
+  sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
   historyReturn, historyBrowse, historyNavigation, historyUpdatesEn,
 };
 const args = process.argv.slice(2);
@@ -26,7 +28,7 @@ assert.equal(source.split(entry).length, 2, '请检查构建产物及脚本启�
 const instrumented = source.replace(entry, `
   initializeLanguage();
   const app = createState(adapter);
-  window.fixture = { app, downloads, mount() {
+  window.fixture = { app, downloads, appendCards, notifyFile, notifyBatch, mount() {
     installStyles();
     renderShell(app);
     bindDownloadPanel(app);
@@ -40,18 +42,19 @@ const browser = await chromium.launch(process.env.DMH_CHROME
   ? { executablePath: process.env.DMH_CHROME } : { channel: 'chrome' });
 try {
   for (const name of args.length ? args : Object.keys(cases)) {
-    const page = await browser.newPage({ locale: 'zh-CN', serviceWorkers: 'block', acceptDownloads: false });
+    const context = await browser.newContext({ hasTouch: name === 'touchBadges', locale: 'zh-CN', serviceWorkers: 'block', acceptDownloads: false });
+    const page = await context.newPage();
     const errors = [];
     try {
       page.on('pageerror', error => errors.push(error.message));
       page.setDefaultTimeout(5000);
-      const url = 'https://danbooru.donmai.us/posts';
+      const url = `https://${mirrors.includes(name) ? name : 'danbooru'}.donmai.us/posts`;
       await page.route('**/*', route => route.request().url() === url
         ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
         : route.abort());
       await page.goto(url);
       await page.evaluate(installMocks);
-      if (name.endsWith('En')) await page.evaluate(() => window.GM_setValue('danbooru-masonry.language', 'en'));
+      if (name.endsWith('En') || mirrors.includes(name)) await page.evaluate(() => window.GM_setValue('danbooru-masonry.language', 'en'));
       await page.evaluate(instrumented);
       await page.evaluate(mount, name);
       const el = id => page.locator('#dmh-' + id);
@@ -64,7 +67,7 @@ try {
       console.error('FAIL', name, error.message, errors);
       process.exitCode = 1;
     } finally {
-      await page.close();
+      await context.close();
     }
   }
 } finally {
@@ -75,6 +78,13 @@ function installMocks() {
   const values = new Map();
   window.GM_getValue = (key, fallback) => values.get(key) ?? fallback;
   window.GM_setValue = (key, value) => values.set(key, value);
+  window.GM_listValues = () => [...values.keys()];
+  window.GM_deleteValue = key => values.delete(key);
+  window.GM_addValueChangeListener = (key, callback) => {
+    window.receiveChange = (name, value) => {
+      if (name === key) callback(name, undefined, value, true);
+    };
+  };
   window.requests = [];
   window.GM_download = options => {
     window.requests.push(options);
@@ -104,22 +114,133 @@ async function mount(name) {
   await downloads.ready();
 }
 
+async function sharedHistory({ page }) {
+  // 模拟油猴把同一脚本的存储变更传到其他域名。每个页面仍有独立的浏览器数据库。
+  const pages = [page];
+  const sync = async (from, to) => {
+    const data = await from.evaluate(() => window.GM_listValues().map(key => [key, window.GM_getValue(key)]));
+    await to.evaluate(entries => {
+      for (const [key, value] of entries) window.GM_setValue(key, value);
+      for (const [key, value] of entries) window.receiveChange(key, value);
+    }, data);
+  };
+  for (const host of mirrors) {
+    const tab = await page.context().newPage();
+    const url = 'https://' + host + '.donmai.us/posts';
+    await tab.route('**/*', route => route.request().url() === url
+      ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }) : route.abort());
+    await tab.goto(url);
+    await tab.evaluate(installMocks);
+    await tab.evaluate(instrumented);
+    await tab.evaluate(mount, host);
+    pages.push(tab);
+  }
+  await page.evaluate(() => window.fixture.downloads.importHistory(JSON.stringify([
+    { id: '42', filename: 'saved.png', archive: 'batch.zip', downloadedAt: 1000, url: 'https://cdn.donmai.us/42.png' },
+  ])));
+  for (const tab of pages.slice(1)) {
+    await sync(page, tab);
+    await tab.waitForFunction(() => window.fixture.downloads.has('42'));
+    assert.equal(await tab.evaluate(() => window.fixture.downloads.records[0].archive), 'batch.zip');
+  }
+  await pages[1].evaluate(() => window.fixture.downloads.clearHistory());
+  for (const tab of pages.filter(p => p !== pages[1])) {
+    await sync(pages[1], tab);
+    await tab.waitForFunction(() => !window.fixture.downloads.has('42'));
+  }
+}
+
+async function mirror({ page, click, el, name }) {
+  const origin = `https://${name}.donmai.us`;
+  for (const path of ['/', '/posts*']) assert(source.includes('// @match        ' + origin + path + '\n'));
+  assert(source.includes('// @connect      ' + name + '.donmai.us'));
+  assert.equal(await page.evaluate(() => window.fixture.app.adapter.getPostUrl('123')), origin + '/posts/123');
+  await click('download-manager-close');
+  await page.evaluate(() => {
+    const { app, downloads, appendCards } = window.fixture;
+    downloads.upsertRecord({ id: '1', filename: 'one.jpg', downloadedAt: 1, url: app.posts[0].fileUrl });
+    appendCards(app, app.posts.slice(0, 1), 0, () => {});
+    document.getElementById('dmh-grid').style.height = '320px';
+    document.querySelector('.dmh-card').style.height = '280px';
+  });
+  const mark = page.locator('.dmh-card-download-button');
+  await mark.hover();
+  assert.equal(await mark.getAttribute('data-dmh-tooltip'), 'Redownload');
+  assert.deepEqual(await mark.evaluate(button => {
+    const app = button.closest('#dmh-app');
+    const original = app.dataset.cardSize;
+    const sizes = ['small', 'medium', 'big'].map(size => {
+      app.dataset.cardSize = size;
+      return [button.offsetWidth, button.querySelector('svg').getBoundingClientRect().width];
+    });
+    if (original === undefined) delete app.dataset.cardSize;
+    else app.dataset.cardSize = original;
+    return sizes;
+  }), [[30, 24], [35, 26], [40, 30]]);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.documentElement.dataset.dmhTheme = value; }, theme);
+    assert.equal(await mark.evaluate(b => getComputedStyle(b).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.deepEqual(await mark.evaluate(b => {
+      const icon = getComputedStyle(b.querySelector('svg'));
+      return [icon.color, icon.strokeWidth, getComputedStyle(b.querySelector('circle')).fill];
+    }), ['rgb(0, 179, 68)', '2.2px', 'rgb(255, 255, 255)']);
+    assert(await el('download').evaluate(button => {
+      const original = getComputedStyle(button).backgroundColor;
+      button.classList.add('dmh-downloaded');
+      const saved = getComputedStyle(button).backgroundColor;
+      const matchesToolbar = getComputedStyle(button.querySelector('svg')).color === getComputedStyle(button).color;
+      button.classList.remove('dmh-downloaded');
+      return matchesToolbar && original === saved && saved !== 'rgba(0, 0, 0, 0)';
+    }));
+  }
+  assert.equal(await el('download-manager-open').locator('.dmh-manager-icon path').count(), 1);
+  for (const batch of [false, true]) {
+    await page.evaluate(isBatch => {
+      const { downloads, notifyFile, notifyBatch } = window.fixture;
+      downloads.persistenceError = '文件已保存，但下载历史未能写入：历史写入超时';
+      downloads.batch.completed = downloads.batch.total = 1;
+      if (isBatch) notifyBatch();
+      else notifyFile('1');
+    }, batch);
+    assert.equal(await el('download-notice').locator('small').textContent(), 'File saved. History update timed out.');
+  }
+}
+
 async function settings({ page, click, el }) {
   await page.setViewportSize({ width: 360, height: 740 });
   await click('download-tab-settings');
   const format = el('ugoira-format');
-  assert.deepEqual(await format.locator('option').evaluateAll(options => options.map(o => o.value).sort()),
+  assert.deepEqual(await format.locator('input').evaluateAll(options => options.map(o => o.value).sort()),
     ['gif', 'mp4', 'webm', 'zip']);
-  await format.selectOption('webm');
+  await format.locator('input[value="webm"]').check();
   assert.equal(await page.evaluate(() => window.fixture.downloads.ugoiraSettings.format), 'webm');
   assert(await el('download-manager').evaluate(d => d.scrollWidth <= d.clientWidth));
+  await page.setViewportSize({ width: 412, height: 740 });
+  assert(await format.evaluate(e => e.getBoundingClientRect().top - e.previousElementSibling.getBoundingClientRect().bottom < 20));
+  await format.locator('input[value="webm"]').press('ArrowRight');
+  await el('ugoira-mp4-bitrate').waitFor();
+  await format.locator('input[value="gif"]').check();
+  await el('ugoira-gif-quality').waitFor();
+  assert.equal(await el('ugoira-mp4-bitrate').isVisible(), false);
   await el('download-tab-settings').press('ArrowLeft');
   await el('download-pane-history').waitFor();
+  await el('download-manager-title').click();
+  assert(await el('download-manager').isVisible());
+  await page.mouse.click(2, 2);
+  await el('download-manager').waitFor({ state: 'hidden' });
+  assert(await el('download-manager-open').evaluate(b => b === document.activeElement));
+  await click('download-manager-open');
+  await page.keyboard.press('Escape');
+  await el('download-manager').waitFor({ state: 'hidden' });
 }
 
 async function historyPages({ page, click, el, name }) {
   const english = name === 'historyEn';
   await click('download-tab-history');
+  await click('history-actions');
+  await el('export-downloads').waitFor();
+  await page.keyboard.press('Escape');
+  await el('history-menu').waitFor({ state: 'hidden' });
   const list = el('download-history');
   const links = list.locator('a');
   const jump = el('history-page');
@@ -437,9 +558,11 @@ async function directory({ page, click, el }) {
   assert.equal(await page.evaluate(() => window.grants), 0);
   await page.evaluate(() => { window.permission = 'denied'; });
   await click('download-tab-manager');
-  await click('select-all-downloads');
-  await click('batch-selected');
+  await click('select-downloads');
+  await click('selection-all');
+  await click('selection-download');
   await page.waitForFunction(() => window.grants === 1);
+  await click('download-manager-open');
   await click('edit-directory');
   await page.waitForFunction(() => document.getElementById('dmh-directory-status').textContent.includes('拒绝'));
   assert.equal(await page.evaluate(() => window.requests.length), 0);
@@ -456,15 +579,18 @@ async function restore({ page, click, el }) {
   await click('edit-directory');
   assert.match(await el('directory-status').textContent(), /无法恢复/);
   await click('download-tab-manager');
-  await click('select-all-downloads');
-  await click('batch-selected');
-  await page.waitForFunction(() => !document.getElementById('dmh-batch-selected').disabled);
+  await click('select-downloads');
+  await click('selection-all');
+  await click('selection-download');
+  await page.waitForFunction(() => !document.getElementById('dmh-selection-download').disabled);
   assert.equal(await page.evaluate(() => window.requests.length), 0);
+  await click('download-manager-open');
   await click('edit-directory');
   await click('browser-directory');
-  await click('download-tab-manager');
-  await click('batch-selected');
+  await click('download-manager-close');
+  await click('selection-download');
   await page.waitForFunction(() => window.requests.length === 1);
+  await click('download-manager-open');
   await click('batch-stop');
   await page.waitForFunction(() => !window.fixture.downloads.batch.running);
 }
@@ -483,8 +609,9 @@ async function archiveRetry({ page, click, el, name }) {
       document.body.append(button);
     }
   });
-  await click('select-all-downloads');
-  await click('download-manager-close');
+  await click('select-downloads');
+  await click('selection-all');
+
   await el('selection-bar').waitFor();
   await el('selection-options').press('Enter');
   await el('archive').press('Enter');
@@ -506,6 +633,7 @@ async function archiveRetry({ page, click, el, name }) {
   assert.equal(await page.evaluate(() => window.fixture.app.downloadSelection.scope.size), 3);
   await click('download-manager-open');
   await el('archive-retry').waitFor();
+  assert.equal(await el('download-failure-badge').textContent(), '1');
   assert.equal(await el('archive-retry').textContent(), name.endsWith('En') ? 'Retry ZIP' : '重新打包');
   await page.evaluate(() => {
     window.GM_xmlhttpRequest = options => {
@@ -519,6 +647,7 @@ async function archiveRetry({ page, click, el, name }) {
   await page.waitForFunction(() => !window.fixture.downloads.batch.running);
   assert.equal(await el('test-card-1').getAttribute('data-download-icon-state'), 'downloaded');
   await el('archive-failure').waitFor({ state: 'hidden' });
+  assert.equal(await el('download-failure-badge').isVisible(), false);
 }
 
 async function archiveFiles({ page }) {
@@ -604,8 +733,15 @@ async function archive({ page, click, el, name }) {
       return { abort: () => options.onabort() };
     };
   });
-  await click('loaded-options');
-  await click('archive');
+  assert.equal(await el('batch-progress').isVisible(), false);
+  await click('download-tab-settings');
+  await el('batch-mode').locator('input[value="zip"]').check();
+  assert.equal(await page.evaluate(() => window.GM_getValue('danbooru-masonry.batchZip')), true);
+  await click('download-tab-manager');
+  await click('select-downloads');
+  await click('selection-all');
+  await click('selection-download');
+
   assert.equal(await el('confirm-pending').textContent(), '3');
   assert.equal(await el('confirm-title').textContent(), name === 'archiveEn' ? 'Download as ZIP' : '打包为 ZIP');
   assert(await el('batch-confirm').evaluate(d => d.scrollWidth <= d.clientWidth));
@@ -621,10 +757,15 @@ async function archive({ page, click, el, name }) {
     return result;
   }), ['Fixture.zip', 80, 75, 3, 4, 0]);
   await page.waitForFunction(() => window.fixture.downloads.records.length === 3);
-  await click('select-all-downloads');
-  await click('download-manager-close');
+  await page.waitForFunction(() => document.querySelector('#dmh-download-notice small').textContent.includes('Fixture.zip'));
+  await click('selection-toggle');
+  await click('selection-all');
+
   await click('selection-options');
   await click('archive');
+  assert(await el('zip-saved').isChecked());
+  assert(await el('confirm-start').isEnabled());
+  await el('zip-saved').uncheck();
   assert(await el('confirm-start').isDisabled());
   await el('zip-saved').check();
   assert.equal(await el('confirm-pending').textContent(), '3');
@@ -636,10 +777,156 @@ async function archive({ page, click, el, name }) {
   await page.waitForFunction(() => document.querySelectorAll('#dmh-download-history li small').length === 3);
 }
 
-async function batch({ page, click, el }) {
-  await click('select-all-downloads');
-  await click('batch-selected');
+async function skipSaved({ page, click, el }) {
+  await page.evaluate(async () => {
+    const { downloads, app } = window.fixture;
+    await downloads.chooseDirectory();
+    app.posts = app.posts.slice(0, 2);
+    downloads.upsertRecord({ id: '1', filename: 'one.jpg', downloadedAt: 1, url: app.posts[0].fileUrl });
+  });
+  await click('download-tab-settings');
+  await el('skip-downloaded').evaluate(b => b.click());
+  await click('download-tab-manager');
+  await click('select-downloads');
+  await page.evaluate(() => {
+    const { app } = window.fixture;
+    app.downloadSelection.restore(app.posts.slice(0, 1));
+  });
+  await click('selection-download');
+  assert.match(await el('download-notice').textContent(), /已跳过 1/);
+  assert.deepEqual(await page.evaluate(() => [window.grants, window.fixture.app.downloadSelection.scope.size]), [0, 1]);
+  await click('selection-all');
+  await click('selection-options');
+  await click('archive');
+  assert.equal(await el('confirm-pending').textContent(), '1');
+  await page.evaluate(() => {
+    const { downloads } = window.fixture;
+    // 模拟另一个标签页在授权期间清空历史，确认范围不能扩大。
+    downloads.prepareDirectory = () => downloads.clearHistory();
+    downloads.downloadArchive = async items => { window.sent = items.map(item => item.post.id); };
+  });
+  await click('confirm-start');
+  await page.waitForFunction(() => window.sent);
+  assert.deepEqual(await page.evaluate(() => window.sent), ['2']);
+}
+
+async function touchBadges({ page, click, el }) {
+  await page.evaluate(() => {
+    const { app, downloads, appendCards } = window.fixture;
+    downloads.upsertRecord({ id: '1', filename: 'one.jpg', downloadedAt: 1, url: app.posts[0].fileUrl });
+    appendCards(app, app.posts.slice(0, 1), 0, () => {});
+    document.getElementById('dmh-grid').style.height = '320px';
+    document.querySelector('.dmh-card').style.height = '280px';
+  });
+  await click('download-manager-close');
+  const card = page.locator('.dmh-card').first();
+  const badge = card.locator('.dmh-downloaded svg:first-child');
+  const arrow = card.locator('.lucide-download-icon');
+  const source = card.locator('.dmh-card-source-button');
+  assert(await badge.isVisible());
+  assert(await source.isVisible());
+  await click('settings-toggle');
+  await el('show-thumbnail-buttons').evaluate(b => b.click());
+  assert(await badge.isVisible());
+  assert.equal(await source.isVisible(), false);
+  assert(await card.locator('.dmh-card-actions').evaluate(e => e.inert));
+  await click('settings-close');
+  await click('download-manager-open');
+  await click('download-tab-settings');
+  await el('show-downloaded').evaluate(b => b.click());
+  assert.equal(await badge.isVisible(), false);
+  assert.equal(await arrow.isVisible(), false);
+  await click('download-manager-close');
+  await click('settings-toggle');
+  await el('show-thumbnail-buttons').evaluate(b => b.click());
+  await click('settings-close');
+  assert(await arrow.isVisible());
+  assert.equal(await badge.isVisible(), false);
+  await arrow.tap();
   await page.waitForFunction(() => window.requests.length === 1);
+  await page.evaluate(() => window.requests[0].onerror({ error: 'network' }));
+  await card.locator('.dmh-download-failed').waitFor();
+  assert(await page.evaluate(() => window.fixture.downloads.has('1')));
+  await click('notice-tasks');
+  await page.locator('[data-dmh-dismiss-failed="1"]').click();
+  assert(await arrow.isVisible());
+}
+
+async function repeatDownloads({ page, click, el }) {
+  await page.evaluate(() => {
+    const { app, downloads, appendCards } = window.fixture;
+    downloads.upsertRecord({ id: '1', filename: 'one.jpg', downloadedAt: 1, url: app.posts[0].fileUrl });
+    appendCards(app, app.posts.slice(0, 1), 0, () => {});
+    document.getElementById('dmh-grid').style.height = '320px';
+    document.querySelector('.dmh-card').style.height = '280px';
+  });
+  await click('select-downloads');
+  const first = page.locator('.dmh-card[data-id="1"]').first();
+  const mark = first.locator('.dmh-card-download-button');
+  assert.deepEqual(await mark.evaluate(b => [getComputedStyle(b).opacity, getComputedStyle(b).visibility,
+    b.parentElement.inert, getComputedStyle(b.querySelector('svg')).color]), ['1', 'visible', true, 'rgb(0, 179, 68)']);
+  // 多选时点右下角的状态图标也只切换选择。
+  const box = await mark.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  assert(await first.locator('.dmh-download-select').isChecked());
+  assert(await el('selection-download').isEnabled());
+  await click('selection-download');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.match(await el('download-notice').textContent(), /曾下载过/);
+  await page.locator('#dmh-download-manager-open.dmh-transferring').waitFor();
+  await click('download-manager-open');
+  assert.equal(await el('batch-progress').evaluate(p => [p.closest('#dmh-download-tasks')?.id, getComputedStyle(p).height].join('/')), 'dmh-download-tasks/6px');
+  assert.doesNotMatch(await el('batch-status').textContent(), /跳过 0|失败 0/);
+  await page.evaluate(() => window.requests[0].onload());
+  await page.waitForFunction(() => document.querySelector('#dmh-download-notice strong').textContent.includes('已保存'));
+  await click('download-tab-settings');
+  assert.equal(await el('skip-downloaded').isChecked(), false);
+  assert.equal(await el('show-downloaded').isChecked(), true);
+  await el('skip-downloaded').evaluate(input => input.click());
+  await el('show-downloaded').evaluate(input => input.click());
+  assert.deepEqual(await page.evaluate(() => ['skipDownloaded', 'showDownloaded'].map(k => window.GM_getValue('danbooru-masonry.' + k))), [true, false]);
+  await click('download-manager-close');
+  await click('selection-toggle');
+  assert.equal(await mark.evaluate(b => getComputedStyle(b).visibility), 'hidden');
+  await first.locator('.dmh-download-select').click();
+  await click('selection-download');
+  await page.waitForFunction(() => document.querySelector('#dmh-download-notice strong').textContent.includes('已跳过'));
+  assert.equal(await page.evaluate(() => window.requests.length), 1);
+  await click('selection-exit');
+  await first.hover();
+  await mark.click();
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert.match(await el('download-notice').textContent(), /正在重新下载/);
+  await page.evaluate(() => window.requests[1].onload());
+  await page.waitForFunction(() => document.querySelector('#dmh-download-notice strong').textContent.includes('下载完成'));
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    window.showDirectoryPicker = () => root.getDirectoryHandle('自定义目录', { create: true });
+    await window.fixture.downloads.chooseDirectory();
+    window.GM_xmlhttpRequest = options => {
+      queueMicrotask(() => options.onload({ status: 200, response: new Blob(['test']) }));
+      return {};
+    };
+  });
+  await mark.click();
+  await page.waitForFunction(() => document.querySelector('#dmh-download-notice strong').textContent.includes('自定义目录'));
+  assert.match(await el('download-notice').locator('small').textContent(), /\.jpg$/);
+  await el('download-notice').locator('button:last-child').click();
+  assert.equal(await el('download-notice').isVisible(), false);
+}
+
+async function batch({ page, click, el }) {
+  await click('download-tab-settings');
+  await el('batch-mode').locator('input[value="zip"]').check();
+  await click('download-tab-manager');
+  await click('select-downloads');
+  assert.equal(await el('selection-submit').isVisible(), false);
+  await click('selection-all');
+  await click('selection-options');
+  await click('individual');
+  assert.equal(await page.evaluate(() => window.GM_getValue('danbooru-masonry.batchZip')), true);
+  await page.waitForFunction(() => window.requests.length === 1);
+  await click('download-manager-open');
   const row = el('download-task-list').locator('li').filter({ hasText: '#2' });
   await row.locator('button').click();
   await row.waitFor({ state: 'detached' });

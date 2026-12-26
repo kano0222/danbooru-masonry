@@ -180,8 +180,8 @@ it('splits download manager, history and download settings into tab panels', () 
   expect(html).toContain('id="dmh-download-failures"');
   expect(html).toContain('id="dmh-download-failure-list"');
   expect(html).toContain('aria-labelledby="dmh-download-failures-title"');
-  expect(html).toMatch(/id="dmh-download-pane-manager"[^>]*>[\s\S]*id="dmh-directory-summary"[\s\S]*id="dmh-batch-title"[\s\S]*id="dmh-download-failures"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-history"/);
-  expect(html).toMatch(/id="dmh-download-pane-history"[^>]*>[\s\S]*id="dmh-export-downloads"[\s\S]*id="dmh-download-history-search"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-settings"/);
+  expect(html).toMatch(/id="dmh-download-pane-manager"[^>]*>[\s\S]*id="dmh-directory-summary"[\s\S]*id="dmh-empty-tasks"[\s\S]*id="dmh-download-failures"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-history"/);
+  expect(html).toMatch(/id="dmh-download-pane-history"[^>]*>[\s\S]*id="dmh-download-history-search"[\s\S]*id="dmh-export-downloads"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-settings"/);
   const manager = html.slice(managerStart, historyStart);
   const settings = html.slice(settingsStart);
   expect(manager).toContain('id="dmh-edit-directory"');
@@ -189,7 +189,7 @@ it('splits download manager, history and download settings into tab panels', () 
   expect(settings).toContain('id="dmh-choose-directory"');
   expect(settings).toContain('id="dmh-browser-directory"');
   expect(settings.indexOf('id="dmh-download-ugoira"')).toBeGreaterThan(settings.indexOf('id="dmh-choose-directory"'));
-  expect(html).toContain('id="dmh-batch-selected"');
+  expect(html).not.toContain('id="dmh-batch-selected"');
   expect(html).toContain('id="dmh-clear-downloads"');
   expect(html).toMatch(/class="dmh-download-pane" id="dmh-download-pane-history"[^>]*hidden/);
   expect(html).toMatch(/class="dmh-download-pane" id="dmh-download-pane-settings"[^>]*hidden/);
@@ -229,7 +229,7 @@ it('keeps the browser fallback available when the picker is unsupported', async 
   }
 });
 
-it('queries permissions on settings entry only and ignores stale permission results', async () => {
+it('queries permissions once across task and settings tabs and ignores stale permission results', async () => {
   const harness = setup();
   unsubscribers.push(harness.unsub);
   await flush();
@@ -241,7 +241,7 @@ it('queries permissions on settings entry only and ignores stale permission resu
   try {
     downloads.directoryName = 'old';
     harness.opener.fire('click');
-    expect(check).not.toHaveBeenCalled();
+    expect(check).toHaveBeenCalledOnce();
     harness.tabs[2].fire('click');
     harness.state.onDownloadPostsChanged?.();
     expect(check).toHaveBeenCalledOnce();
@@ -579,7 +579,7 @@ it('shows ignored failures in the batch summary', async () => {
   });
   await flush();
   harness.opener.fire('click');
-  expect(harness.batchStatus.textContent).toBe('队列已结束 · 2/2 · 跳过 0 · 失败 0 · 忽略 1');
+  expect(harness.batchStatus.textContent).toBe('队列已结束 · 2/2 · 忽略 1');
 });
 
 it('shows canceled downloads separately from failures in the batch summary', async () => {
@@ -597,5 +597,5 @@ it('shows canceled downloads separately from failures in the batch summary', asy
   });
   await flush();
   harness.opener.fire('click');
-  expect(harness.batchStatus.textContent).toBe('队列已结束 · 1/2 · 跳过 0 · 失败 0 · 已取消 1');
+  expect(harness.batchStatus.textContent).toBe('队列已结束 · 1/2 · 已取消 1');
 });

@@ -14,6 +14,11 @@ if (headerEnd === -1) {
 }
 
 const body = source.slice(headerEnd + '// ==/UserScript=='.length).replace(/^\r?\n/, '');
+const hosts = JSON.parse(readFileSync(new URL('../src/adapters/danbooru-hosts.json', import.meta.url), 'utf8'));
+const sites = [
+  ...hosts.flatMap(host => [`// @match        https://${host}/`, `// @match        https://${host}/posts*`]),
+  ...hosts.map(host => `// @connect      ${host}`),
+].join('\n');
 const header = `// ==UserScript==\n\
 // @name         Danbooru Masonry — 浏览增强与标签翻译\n\
 // @name:zh      Danbooru Masonry — 浏览增强与标签翻译\n\
@@ -29,9 +34,7 @@ const header = `// ==UserScript==\n\
 // @source       https://github.com/kano0222/danbooru-masonry\n\
 // @downloadURL  https://update.greasyfork.org/scripts/585986/Danbooru%20%E7%80%91%E5%B8%83%E6%B5%81%E6%B5%8F%E8%A7%88.user.js\n\
 // @updateURL    https://update.greasyfork.org/scripts/585986/Danbooru%20%E7%80%91%E5%B8%83%E6%B5%81%E6%B5%8F%E8%A7%88.user.js\n\
-// @match        https://danbooru.donmai.us/\n\
-// @match        https://danbooru.donmai.us/posts*\n\
-// @connect      danbooru.donmai.us\n\
+${sites}\n\
 // @connect      cdn.jsdelivr.net\n\
 // @connect      cdn.donmai.us\n\
 // @connect      pbs.twimg.com\n\
@@ -40,6 +43,12 @@ const header = `// ==UserScript==\n\
 // @grant        GM_download\n\
 // @grant        GM_getValue\n\
 // @grant        GM_setValue\n\
+// @grant        GM_listValues\n\
+// @grant        GM_deleteValue\n\
+// @grant        GM_getValues\n\
+// @grant        GM_setValues\n\
+// @grant        GM_deleteValues\n\
+// @grant        GM_addValueChangeListener\n\
 // @grant        unsafeWindow\n\
 // @grant        GM_xmlhttpRequest\n\
 // @run-at       document-end\n\

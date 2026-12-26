@@ -15,7 +15,7 @@ function createRow(id: string, postUrl: string) {
   const name = document.createElement('span');
   const title = document.createElement('div');
   const batch = document.createElement('strong');
-  localizeText(batch, id === 'zip' ? '打包为 ZIP' : '队列当前项');
+  if (id === 'zip') localizeText(batch, '打包为 ZIP');
   title.append(link, batch, name);
   const status = document.createElement('small');
   const hint = document.createElement('small');
@@ -37,7 +37,7 @@ function createRow(id: string, postUrl: string) {
     const filename = zip ? zip.name + (zip.current ? ' · #' + zip.current : '') : task?.filename || '';
     if (name.textContent !== filename) name.textContent = name.title = filename;
     const description = task ? describeDownloadProgress(task.progress) : '等待下载';
-    batch.hidden = !task?.batch;
+    batch.hidden = !zip;
     if (status.dataset.i18n !== description) localizeText(status, description);
     bar.hidden = !task;
     const percent = zip ? Math.floor(downloads.batchProcessed * 100 / downloads.batch.total) : task?.progress.percent;
@@ -58,12 +58,13 @@ export function bindDownloadTasks(postUrl: (id: string) => string) {
   if (!section || !list || !count || !more) return;
   const rows = new Map<string, ReturnType<typeof createRow>>();
   let limit = 20;
-  const render = () => {
+  const render = (preparing = false) => {
     const { active, queued, waiting } = downloads.getDownloadTasks(limit);
-    section.hidden = !active.length && !waiting;
+    section.hidden = !active.length && !waiting && !preparing && !downloads.batch.running;
     more.hidden = queued.length === waiting;
     if (!waiting) limit = 20;
-    localizeText(count, `进行中 ${active.length} · 等待 ${waiting}`);
+    localizeText(count, active.length && waiting ? `进行中 ${active.length} · 等待 ${waiting}`
+      : active.length ? `进行中 ${active.length}` : waiting ? `等待 ${waiting}` : '');
     const keep = new Set([...active.map(task => task.id), ...queued]);
     const focused = document.activeElement;
     let removedFocus = -1;

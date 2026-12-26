@@ -21,6 +21,9 @@ const VIEWER_USE_ORIGINAL_STORAGE_KEY = 'danbooru-masonry.viewerUseOriginal';
 const VIEWER_PRELOAD_COUNT_STORAGE_KEY = 'danbooru-masonry.viewerPreloadCount';
 const SHOW_THUMBNAIL_INFO_STORAGE_KEY = 'danbooru-masonry.showThumbnailInfo';
 const SHOW_THUMBNAIL_BUTTONS_STORAGE_KEY = 'danbooru-masonry.showThumbnailButtons';
+const SKIP_DOWNLOADED_KEY = 'danbooru-masonry.skipDownloaded';
+const SHOW_DOWNLOADED_KEY = 'danbooru-masonry.showDownloaded';
+const BATCH_ZIP_KEY = 'danbooru-masonry.batchZip';
 const VIEWER_WHEEL_NAVIGATION_STORAGE_KEY = 'danbooru-masonry.viewerWheelNavigation';
 const SHOW_SCROLLBAR_STORAGE_KEY = 'danbooru-masonry.showScrollbar';
 const HIDE_POPULAR_SEARCHES_STORAGE_KEY = 'danbooru-masonry.hidePopularSearches';
@@ -160,6 +163,9 @@ export interface AppState {
   viewerPreloadCount: number;
   showThumbnailInfo: boolean;
   showThumbnailButtons: boolean;
+  skipDownloaded: boolean;
+  showDownloaded: boolean;
+  batchZip: boolean;
   viewerWheelNavigation: boolean;
   viewerLayout: ViewerLayout;
   showScrollbar: boolean;
@@ -247,6 +253,9 @@ export function createState(adapter: BooruAdapter): AppState {
     viewerPreloadCount: parseViewerPreloadCount(getStoredSetting(VIEWER_PRELOAD_COUNT_STORAGE_KEY)),
     showThumbnailInfo: getInitialBooleanSetting(SHOW_THUMBNAIL_INFO_STORAGE_KEY, false),
     showThumbnailButtons: getInitialBooleanSetting(SHOW_THUMBNAIL_BUTTONS_STORAGE_KEY, true),
+    skipDownloaded: getInitialBooleanSetting(SKIP_DOWNLOADED_KEY, false),
+    showDownloaded: getInitialBooleanSetting(SHOW_DOWNLOADED_KEY, true),
+    batchZip: getInitialBooleanSetting(BATCH_ZIP_KEY, false),
     viewerWheelNavigation: getInitialBooleanSetting(VIEWER_WHEEL_NAVIGATION_STORAGE_KEY, true),
     viewerLayout: parseViewerLayout(getStoredSetting(VIEWER_LAYOUT_STORAGE_KEY)),
     showScrollbar: getInitialBooleanSetting(SHOW_SCROLLBAR_STORAGE_KEY, true),
@@ -295,12 +304,24 @@ export function saveViewerPreloadCount(value: number): void {
   saveSetting(VIEWER_PRELOAD_COUNT_STORAGE_KEY, parseViewerPreloadCount(value));
 }
 
+export function saveShowThumbnailButtons(value: boolean): void {
+  saveSetting(SHOW_THUMBNAIL_BUTTONS_STORAGE_KEY, value);
+}
+
 export function saveShowThumbnailInfo(value: boolean): void {
   saveSetting(SHOW_THUMBNAIL_INFO_STORAGE_KEY, value);
 }
 
-export function saveShowThumbnailButtons(value: boolean): void {
-  saveSetting(SHOW_THUMBNAIL_BUTTONS_STORAGE_KEY, value);
+export function saveSkipDownloaded(value: boolean): void {
+  saveSetting(SKIP_DOWNLOADED_KEY, value);
+}
+
+export function saveShowDownloaded(value: boolean): void {
+  saveSetting(SHOW_DOWNLOADED_KEY, value);
+}
+
+export function saveBatchZip(value: boolean): void {
+  saveSetting(BATCH_ZIP_KEY, value);
 }
 
 export function saveViewerWheelNavigation(value: boolean): void {

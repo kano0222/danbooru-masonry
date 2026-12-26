@@ -18,6 +18,18 @@ describe('resolveAdapter', () => {
     expect(adapter?.origin).toBe('http://localhost:3000');
   });
 
+  it.each(['safebooru', 'sonohara', 'hijiribe'])('uses the current %s host for browsing', name => {
+    const origin = `https://${name}.donmai.us`;
+    for (const path of ['/', '/posts?tags=sky', '/posts/123']) {
+      const adapter = resolveAdapter(mockLocation(origin + path));
+      expect(adapter?.origin).toBe(origin);
+      expect(new URL(adapter!.getPostUrl('123')).origin).toBe(origin);
+    }
+    expect(resolveAdapter(mockLocation(origin + '/users'))).toBeNull();
+    expect(resolveAdapter(mockLocation(origin + '.example.com/posts'))).toBeNull();
+    expect(resolveAdapter(mockLocation(`http://${name}.donmai.us/posts`))).toBeNull();
+  });
+
   it('ignores unsupported origins', () => {
     const adapter = resolveAdapter(mockLocation('https://example.com/posts'));
 

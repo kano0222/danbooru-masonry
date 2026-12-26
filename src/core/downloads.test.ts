@@ -580,6 +580,27 @@ describe('DownloadManager.downloadBatch', () => {
     });
   });
 
+  it('queues a saved image once when requested and preserves retry after failure', async () => {
+    const { manager, store, gm } = createManager();
+    store.records = [{ id: '2', filename: '2.png', url: 'https://x/2.png', downloadedAt: 5, source: '' }];
+    await manager.ready();
+    const batch = manager.downloadBatch(['1', '2', '2'].map(id => ({ post: makePost({ id }), filename: id + '.png' })), true);
+    await tick();
+    expect(manager.isQueued('2')).toBe(true);
+    gm.calls[0].onload?.();
+    await tick();
+    gm.calls[1].onerror?.({ error: 'network' });
+    await batch;
+    expect(manager.batch).toMatchObject({ completed: 1, failed: 1, skipped: 1 });
+    expect(manager.has('2')).toBe(true);
+    expect(manager.failures.get('2')?.retrySaved).toBe(true);
+    const retry = manager.retryFailed('2');
+    await tick();
+    gm.calls[2].onload?.();
+    await expect(retry).resolves.toBe('downloaded');
+    expect(manager.failures.has('2')).toBe(false);
+  });
+
   it('counts already-recorded items as skipped', async () => {
     const { manager, store, gm } = createManager();
     store.records = [

@@ -71,7 +71,7 @@ General options save immediately; blacklist rules and download filename template
   - Image list layout: masonry (default), grid, or justified. Saved virtual masonry preferences now use masonry.
   - Thumbnail size: small / medium / large (default: large)
   - Show NSFW (enabled by default)
-  - Show thumbnail action buttons (enabled by default)
+  - Show thumbnail actions (enabled by default, independent of downloaded badges)
   - Show thumbnail information (disabled by default)
   - Show masonry scrollbar (enabled by default)
 - Search
@@ -89,7 +89,9 @@ The screenshot shows an example configuration; defaults are listed above.
 
 ### Batch ZIP Downloads
 
-Use ▾ next to a batch download button in the selection bar or download manager and choose **Download as ZIP**. The main button still downloads files individually. Edit the archive name or include previously downloaded posts in the confirmation dialog. Files follow grid order and use your filename templates and ugoira format. Duplicate names receive numeric suffixes.
+A green check mark on a thumbnail indicates a history entry, including in selection mode. Repeat downloads show a notice without an extra confirmation. In **Download settings**, turn off **Show downloaded badges** or enable **Skip downloaded images**. Skipping applies only to batches and is off by default. If every individual download is skipped, the selection stays intact and a notice shows the count without requesting folder access. A failed repeat download shows a failure icon and preserves the earlier history entry. When using a custom folder, the completion notice shows the folder name.
+
+Hover over a thumbnail or focus its controls for single-image actions. In selection mode, click images to select them, use Shift to select a range or Ctrl / ⌘ + A for all loaded images. Use the main button to download individually by default. Set **Download settings → Batch format** to ZIP or use ▾ for a one-time choice. Edit the archive name or choose whether to include previously downloaded posts in the confirmation dialog. Files follow grid order and use your filename templates and ugoira format. Duplicate names receive numeric suffixes.
 
 Browser downloads are limited to 256 MiB per ZIP. A custom folder supports streaming archives smaller than 4 GiB with up to 65,534 files. Split larger selections into batches. When packing locally converted GIF or MP4 files, each ugoira source is limited to 512 MiB. The converted output must fit the remaining ZIP space. Without transfer progress, the size check may need to wait for the entire file.
 
@@ -98,6 +100,8 @@ Cards and the viewer show queued, active and pending-save states. Failed transfe
 If saving the entire archive fails, choose **Retry ZIP** in Download tasks. The script fetches the files again using the original filenames and ugoira settings and saves to the current destination. Retry information is kept only for the latest archive on this page and is lost on reload.
 
 ### Download History
+
+The same userscript in one browser profile shares post IDs, filenames, ZIP names and download badges across all four hosts, including Safebooru. History is independent of the signed-in account. Clearing it affects all four hosts and leaves saved files intact. Queues stay on the current page and folder permissions remain site-specific.
 
 Open **Download manager → Download history** to search by post ID, filename, or ZIP name. The default is 50 records per page. Choose 20, 50, or 100 and the script remembers your preference. For multiple pages, use the buttons below the list or enter a page number and press Enter. Changing the search brings you back to the first page.
 
@@ -117,7 +121,7 @@ Choose the Ugoira format on the same tab. ZIP and WebM download directly. Select
 
 ### Download Filenames
 
-Open **Download filename templates** from **Download manager → Download settings** or the general settings. Select a source field and click a placeholder to insert it at the cursor or replace selected text. **Reset** restores one source, while **Reset all** restores all defaults. Click **Save** or press Ctrl / ⌘ + Enter to apply changes. Canceling or closing discards the draft.
+Open **Download filename templates** from **Download manager → Download settings**. Select a source field and click a placeholder to insert it at the cursor or replace selected text. **Reset** restores one source, while **Reset all** restores all defaults. Click **Save** or press Ctrl / ⌘ + Enter to apply changes. Canceling or closing discards the draft.
 
 Download filename templates support the following placeholders:
 
@@ -142,7 +146,7 @@ Loading pauses when an entire page is filtered out or cannot be displayed. Scrol
 
 ## Supported Sites and Limitations
 
-The script supports only `https://danbooru.donmai.us` and local Danbooru instances at `http://localhost:3000` and `http://127.0.0.1:3000`. Adding user matches alone cannot enable other mirrors. See the [development guide (Chinese)](https://github.com/kano0222/danbooru-masonry/blob/main/docs/development.md#关键运行流程) for adapter details.
+The script supports the HTTPS home and `/posts*` pages on `danbooru.donmai.us`, `safebooru.donmai.us`, `sonohara.donmai.us`, and `hijiribe.donmai.us`, plus local Danbooru instances at `http://localhost:3000` and `http://127.0.0.1:3000`. Adding user matches alone cannot enable other mirrors. See the [development guide (Chinese)](https://github.com/kano0222/danbooru-masonry/blob/main/docs/development.md#关键运行流程) for adapter details.
 
 For URLs supported by the adapter but absent from the default script matches, also add the URL to _User matches_: script editor - Settings - Includes/Excludes - User matches - Add.
 
