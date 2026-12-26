@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const cases = {
-  settings, templates, directory, restore, batch, history: historyPages, historyEn: historyPages,
+  settings, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
   historyReturn, historyBrowse, historyNavigation, historyUpdatesEn,
 };
 const args = process.argv.slice(2);
@@ -467,6 +467,173 @@ async function restore({ page, click, el }) {
   await page.waitForFunction(() => window.requests.length === 1);
   await click('batch-stop');
   await page.waitForFunction(() => !window.fixture.downloads.batch.running);
+}
+
+async function archiveRetry({ page, click, el, name }) {
+  await page.evaluate(() => {
+    window.transfers = [];
+    window.GM_xmlhttpRequest = options => {
+      window.transfers.push(options);
+      return { abort: () => options.onabort() };
+    };
+    for (const id of ['1', '2', '3']) {
+      const button = document.createElement('button');
+      button.id = 'dmh-test-card-' + id;
+      button.dataset.downloadPostId = id;
+      document.body.append(button);
+    }
+  });
+  await click('select-all-downloads');
+  await click('download-manager-close');
+  await el('selection-bar').waitFor();
+  await el('selection-options').press('Enter');
+  await el('archive').press('Enter');
+  await el('zip-name').press('Escape');
+  await page.waitForFunction(() => document.activeElement?.id === 'dmh-selection-options');
+  await el('selection-options').press('Enter');
+  await el('archive').press('Enter');
+  await el('confirm-start').press('Enter');
+  await page.waitForFunction(() => window.transfers.length === 1);
+  assert(await el('download-manager-open').evaluate(button => document.activeElement === button));
+  assert.equal(await el('test-card-2').getAttribute('data-download-phase'), 'waitingZip');
+  assert.equal(await el('test-card-1').getAttribute('aria-busy'), 'true');
+  await page.evaluate(() => window.transfers[0].onload({ status: 200, response: new Blob(['image']) }));
+  await page.waitForFunction(() => window.transfers.length === 2);
+  assert.equal(await el('test-card-1').getAttribute('data-download-phase'), 'packed');
+  await page.evaluate(() => window.transfers[1].onprogress({ loaded: 256 * 1024 * 1024 }));
+  await el('selection-bar').waitFor();
+  assert.equal(await el('test-card-1').getAttribute('aria-busy'), 'false');
+  assert.equal(await page.evaluate(() => window.fixture.app.downloadSelection.scope.size), 3);
+  await click('download-manager-open');
+  await el('archive-retry').waitFor();
+  assert.equal(await el('archive-retry').textContent(), name.endsWith('En') ? 'Retry ZIP' : '重新打包');
+  await page.evaluate(() => {
+    window.GM_xmlhttpRequest = options => {
+      queueMicrotask(() => options.onload({ status: 200, response: new Blob(['image']) }));
+      return {};
+    };
+  });
+  await click('archive-retry');
+  await page.waitForFunction(() => window.requests.length === 1);
+  await page.evaluate(() => window.requests[0].onload());
+  await page.waitForFunction(() => !window.fixture.downloads.batch.running);
+  assert.equal(await el('test-card-1').getAttribute('data-download-icon-state'), 'downloaded');
+  await el('archive-failure').waitFor({ state: 'hidden' });
+}
+
+async function archiveFiles({ page }) {
+  const result = await page.evaluate(async () => {
+    // The context is disposable. Exercise native FileSystemWritableFileStream without a picker.
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('archive-test', { create: true });
+    window.showDirectoryPicker = async () => dir;
+    window.GM_xmlhttpRequest = options => {
+      queueMicrotask(() => options.onload({ status: 200, response: new Blob([options.url]) }));
+      return {};
+    };
+    const { app, downloads } = window.fixture;
+    const second = new downloads.constructor({ broadcastChannel: null });
+    await Promise.all([downloads.ready(), second.ready()]);
+    await downloads.chooseDirectory();
+    await second.chooseDirectory();
+    const run = (manager, index) => manager.downloadArchive([
+      { post: app.posts[index], filename: '图.jpg' },
+    ], 'test');
+    await Promise.all([run(downloads, 0), run(second, 1)]);
+    const contents = [];
+    for (const name of ['test.zip', 'test (1).zip']) {
+      const file = await (await dir.getFileHandle(name)).getFile();
+      const data = new DataView(await file.arrayBuffer());
+      const end = data.byteLength - 22;
+      const central = data.getUint32(end + 16, true);
+      const size = data.getUint32(central + 24, true);
+      const start = 30 + data.getUint16(26, true) + data.getUint16(28, true);
+      contents.push(new TextDecoder().decode(new Uint8Array(data.buffer, start, size)));
+    }
+    return contents.sort();
+  });
+  assert.deepEqual(result, ['https://cdn.donmai.us/1.jpg', 'https://cdn.donmai.us/2.jpg']);
+}
+
+async function archiveStream({ page }) {
+  const result = await page.evaluate(async () => {
+    const { downloads, app } = window.fixture;
+    const media = new Blob([new Uint8Array(8 * 1024 * 1024)]);
+    let bytes = 0, maxWrite = 0, closed = false, aborted = false;
+    window.GM_xmlhttpRequest = options => {
+      queueMicrotask(() => options.onload({ status: 200, response: media }));
+      return {};
+    };
+    window.showDirectoryPicker = async () => ({
+      name: 'Stream',
+      queryPermission: async () => 'granted',
+      getFileHandle: async (_, options) => {
+        if (!options?.create) throw new DOMException('missing', 'NotFoundError');
+        return { getFile: async () => ({ size: 0 }), createWritable: async () => ({
+          write: async chunk => {
+            bytes += chunk.byteLength;
+            maxWrite = Math.max(maxWrite, chunk.byteLength);
+            if (closed) downloads.stopBatch();
+          },
+          close: async () => { closed = true; },
+          abort: async () => { aborted = true; },
+        }) };
+      },
+    });
+    await downloads.chooseDirectory();
+    const items = Array.from({ length: 8 }, (_, i) => ({
+      post: { ...app.posts[0], id: String(i + 10) }, filename: 'test.jpg',
+    }));
+    const start = performance.now();
+    await downloads.downloadArchive(items, 'test');
+    const elapsed = Math.round(performance.now() - start);
+    const size = bytes;
+    await downloads.downloadArchive([{ post: app.posts[0], filename: 'cancel.jpg' }], 'cancel');
+    return { elapsed, size, maxWrite, aborted, closed, saved: downloads.records.length, canceled: downloads.batch.canceled };
+  });
+  assert(result.size > 64 * 1024 * 1024 && result.maxWrite <= 524288);
+  assert(result.closed && result.aborted && result.saved === 8 && result.canceled === 1);
+  console.log('64 MiB ZIP (mock directory), ms:', result.elapsed, 'largest write:', result.maxWrite);
+}
+
+async function archive({ page, click, el, name }) {
+  await page.setViewportSize({ width: 360, height: 700 });
+  await page.evaluate(() => {
+    window.GM_xmlhttpRequest = options => {
+      queueMicrotask(() => options.onload({ status: 200, response: new Blob([options.url]) }));
+      return { abort: () => options.onabort() };
+    };
+  });
+  await click('loaded-options');
+  await click('archive');
+  assert.equal(await el('confirm-pending').textContent(), '3');
+  assert.equal(await el('confirm-title').textContent(), name === 'archiveEn' ? 'Download as ZIP' : '打包为 ZIP');
+  assert(await el('batch-confirm').evaluate(d => d.scrollWidth <= d.clientWidth));
+  await el('zip-name').fill('Fixture.zip');
+  await click('confirm-start');
+  await page.waitForFunction(() => window.requests.length || !window.fixture.downloads.batch.running);
+  assert.deepEqual(await page.evaluate(async () => {
+    const req = window.requests[0];
+    if (!req) return window.fixture.downloads.failures.size;
+    const signature = new Uint8Array(await (await fetch(req.url)).arrayBuffer()).slice(0, 4);
+    const result = [req.name, ...signature, window.fixture.downloads.records.length];
+    req.onload();
+    return result;
+  }), ['Fixture.zip', 80, 75, 3, 4, 0]);
+  await page.waitForFunction(() => window.fixture.downloads.records.length === 3);
+  await click('select-all-downloads');
+  await click('download-manager-close');
+  await click('selection-options');
+  await click('archive');
+  assert(await el('confirm-start').isDisabled());
+  await el('zip-saved').check();
+  assert.equal(await el('confirm-pending').textContent(), '3');
+  await el('zip-name').press('Escape');
+  assert.equal(await el('batch-confirm').isVisible(), false);
+  await click('download-manager-open');
+  await click('download-tab-history');
+  await el('download-history-search').fill('Fixture.zip');
+  await page.waitForFunction(() => document.querySelectorAll('#dmh-download-history li small').length === 3);
 }
 
 async function batch({ page, click, el }) {
