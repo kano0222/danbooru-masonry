@@ -87,6 +87,16 @@ The screenshot shows an example configuration; defaults are listed above.
 
 <img src="docs/images/settings-panel.png" alt="Settings panel with two grouped columns" width="720">
 
+### Download History
+
+Open **Download manager → Download history** to search by post ID or filename. The default is 50 records per page. Choose 20, 50, or 100 and the script remembers your preference. For multiple pages, use the buttons below the list or enter a page number and press Enter. Changing the search brings you back to the first page.
+
+Click a post ID to preview it. Choose **Back to download history**, close the viewer, press Esc, or use the browser’s Back button to return to your search results and position. If the post cannot be retrieved, the list stays open and shows the reason. Ctrl/⌘-click or middle-click to open the post in a new tab.
+
+Use the previous and next buttons, arrow keys, or wheel navigation (when enabled) to browse across pages in the current search order. The counter shows your position in the results. Closing the viewer takes you to the last post you viewed and briefly highlights it. If a post has been deleted, move in the same direction again to skip it.
+
+New downloads appear immediately at the top of the first page. While you scroll down, browse later pages, or preview a post, the list keeps its order. Click the update notice or **First page** to refresh and return to the first page. Closing and reopening the download manager also applies pending updates. Returning from a preview preserves your browsing order.
+
 ### Download Settings
 
 Open **Download manager** from the toolbar and select **Download settings** to choose a folder or restore the browser’s default location. You can also click **Change** next to the destination in **Download tasks**. The destination is locked during individual and batch downloads.
