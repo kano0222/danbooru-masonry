@@ -72,12 +72,13 @@ function setup(): Harness {
   const failureMore = make('dmh-download-failures-more');
   const historyList = make('dmh-download-history');
   const batchStatus = make('dmh-batch-status');
-  const tabs = ['manager', 'history', 'ugoira'].map(name => {
+  for (const id of ['dmh-edit-directory', 'dmh-directory-summary', 'dmh-download-directory', 'dmh-choose-directory', 'dmh-browser-directory']) make(id);
+  const tabs = ['manager', 'history', 'settings'].map(name => {
     const tab = make(`dmh-download-tab-${name}`);
     tab.dataset.downloadTab = name;
     return tab;
   });
-  const panes = ['manager', 'history', 'ugoira'].map(name => {
+  const panes = ['manager', 'history', 'settings'].map(name => {
     const pane = make(`dmh-download-pane-${name}`);
     pane.dataset.downloadPane = name;
     pane.hidden = name !== 'manager';
@@ -154,7 +155,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('splits download manager, history and ugoira settings into tab panels', () => {
+it('splits download manager, history and download settings into tab panels', () => {
   const html = renderDownloadPanel();
   expect(html).toMatch(/^<dialog class="dmh-settings-editor dmh-download-manager" id="dmh-download-manager"/);
   expect(html).toContain('class="dmh-settings-header"');
@@ -162,7 +163,7 @@ it('splits download manager, history and ugoira settings into tab panels', () =>
   expect(html).toContain('class="dmh-download-tab"');
   expect(html).toContain('role="tablist"');
   expect(html).toContain('aria-label="下载管理功能"');
-  for (const name of ['manager', 'history', 'ugoira']) {
+  for (const name of ['manager', 'history', 'settings']) {
     expect(html).toContain(`id="dmh-download-tab-${name}"`);
     expect(html).toContain(`aria-controls="dmh-download-pane-${name}"`);
     expect(html).toContain(`id="dmh-download-pane-${name}"`);
@@ -170,22 +171,70 @@ it('splits download manager, history and ugoira settings into tab panels', () =>
   }
   const managerStart = html.indexOf('id="dmh-download-pane-manager"');
   const historyStart = html.indexOf('id="dmh-download-pane-history"');
-  const ugoiraStart = html.indexOf('id="dmh-download-pane-ugoira"');
+  const settingsStart = html.indexOf('id="dmh-download-pane-settings"');
   expect(managerStart).toBeGreaterThan(0);
   expect(historyStart).toBeGreaterThan(managerStart);
-  expect(ugoiraStart).toBeGreaterThan(historyStart);
+  expect(settingsStart).toBeGreaterThan(historyStart);
   expect(html).toContain('class="dmh-settings-group"');
   expect(html).toContain('id="dmh-download-failures"');
   expect(html).toContain('id="dmh-download-failure-list"');
   expect(html).toContain('aria-labelledby="dmh-download-failures-title"');
-  expect(html).toMatch(/id="dmh-download-pane-manager"[^>]*>[\s\S]*id="dmh-destination-title"[\s\S]*id="dmh-batch-title"[\s\S]*id="dmh-download-failures"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-history"/);
-  expect(html).toMatch(/id="dmh-download-pane-history"[^>]*>[\s\S]*id="dmh-export-downloads"[\s\S]*id="dmh-download-history-search"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-ugoira"/);
-  expect(html).toContain('id="dmh-choose-directory"');
+  expect(html).toMatch(/id="dmh-download-pane-manager"[^>]*>[\s\S]*id="dmh-directory-summary"[\s\S]*id="dmh-batch-title"[\s\S]*id="dmh-download-failures"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-history"/);
+  expect(html).toMatch(/id="dmh-download-pane-history"[^>]*>[\s\S]*id="dmh-export-downloads"[\s\S]*id="dmh-download-history-search"[\s\S]*<\/section>\s*<section class="dmh-download-pane" id="dmh-download-pane-settings"/);
+  const manager = html.slice(managerStart, historyStart);
+  const settings = html.slice(settingsStart);
+  expect(manager).toContain('id="dmh-edit-directory"');
+  expect(manager).not.toContain('id="dmh-choose-directory"');
+  expect(settings).toContain('id="dmh-choose-directory"');
+  expect(settings).toContain('id="dmh-browser-directory"');
+  expect(settings.indexOf('id="dmh-download-ugoira"')).toBeGreaterThan(settings.indexOf('id="dmh-choose-directory"'));
   expect(html).toContain('id="dmh-batch-selected"');
   expect(html).toContain('id="dmh-clear-downloads"');
   expect(html).toMatch(/class="dmh-download-pane" id="dmh-download-pane-history"[^>]*hidden/);
-  expect(html).toMatch(/class="dmh-download-pane" id="dmh-download-pane-ugoira"[^>]*hidden/);
+  expect(html).toMatch(/class="dmh-download-pane" id="dmh-download-pane-settings"[^>]*hidden/);
   expect(html).toContain('class="dmh-settings-editor-content dmh-download-content"');
+});
+
+it('opens download settings from the task summary without launching the directory picker', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  await flush();
+  const focus = vi.spyOn(harness.tabs[2], 'focus');
+  const choose = vi.spyOn(downloads, 'chooseDirectory').mockResolvedValue();
+  harness.opener.fire('click');
+  const fire = (id: string) => (document.getElementById(id) as unknown as FakeElement).fire('click');
+  fire('dmh-edit-directory');
+  expect(harness.panes.map(pane => pane.hidden)).toEqual([true, true, false]);
+  expect(focus).toHaveBeenCalledOnce();
+  expect(choose).not.toHaveBeenCalled();
+});
+
+it('mirrors the destination and locks directory controls throughout a batch', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  await flush();
+  const original = downloads.directoryName;
+  try {
+    downloads.directoryName = 'Folder <1>';
+    downloads.batch.running = true;
+    harness.opener.fire('click');
+    for (const id of ['dmh-directory-summary', 'dmh-download-directory']) {
+      expect(document.getElementById(id)?.textContent).toBe('Folder <1>');
+      expect(document.getElementById(id)?.dataset.i18n).toBeUndefined();
+    }
+    for (const id of ['dmh-choose-directory', 'dmh-browser-directory']) {
+      expect((document.getElementById(id) as HTMLButtonElement).disabled).toBe(true);
+    }
+    downloads.directoryName = '';
+    downloads.batch.running = false;
+    harness.state.onDownloadPostsChanged?.();
+    expect(document.getElementById('dmh-directory-summary')?.textContent).toBe('浏览器默认下载目录');
+    expect(document.getElementById('dmh-download-directory')?.dataset.i18n).toBe('浏览器默认下载目录');
+    expect((document.getElementById('dmh-choose-directory') as HTMLButtonElement).disabled).toBe(false);
+  } finally {
+    downloads.directoryName = original;
+    downloads.batch.running = false;
+  }
 });
 
 it('switches tab panels by click and keyboard while updating selected state and focus', () => {

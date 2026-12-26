@@ -44,7 +44,7 @@ function numberRow(
 export function renderUgoiraSettings(settings: UgoiraConvertSettings): string {
   const formatOptions = UGOIRA_CONVERT_FORMATS.map(
     (format) =>
-      `<option value="${format}"${settings.format === format ? ' selected' : ''}>${t(FORMAT_LABELS[format])}</option>`,
+      `<option value="${format}" data-i18n="${FORMAT_LABELS[format]}"${settings.format === format ? ' selected' : ''}>${t(FORMAT_LABELS[format])}</option>`,
   ).join('');
   return `<section class="dmh-setting-section">
       <label class="dmh-setting-row" for="dmh-ugoira-format">

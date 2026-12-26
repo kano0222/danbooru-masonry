@@ -21,27 +21,24 @@ export function renderDownloadPanel(state?: AppState): string {
       <button class="dmh-settings-close" type="button" id="dmh-download-manager-close" ${attributeMarkup('aria-label', '关闭下载管理')} autofocus>${icons.close}</button>
     </div>
     <div class="dmh-download-tabs" role="tablist" ${attributeMarkup('aria-label', '下载管理功能')}>
-      <button class="dmh-download-tab" id="dmh-download-tab-manager" type="button" role="tab" aria-selected="true" aria-controls="dmh-download-pane-manager" data-download-tab="manager" tabindex="0">${textMarkup('下载管理')}</button>
+      <button class="dmh-download-tab" id="dmh-download-tab-manager" type="button" role="tab" aria-selected="true" aria-controls="dmh-download-pane-manager" data-download-tab="manager" tabindex="0">${textMarkup('下载任务')}</button>
       <button class="dmh-download-tab" id="dmh-download-tab-history" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-history" data-download-tab="history" tabindex="-1">${textMarkup('下载记录')}</button>
-      <button class="dmh-download-tab" id="dmh-download-tab-ugoira" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-ugoira" data-download-tab="ugoira" tabindex="-1">${textMarkup('动图下载')}</button>
+      <button class="dmh-download-tab" id="dmh-download-tab-settings" type="button" role="tab" aria-selected="false" aria-controls="dmh-download-pane-settings" data-download-tab="settings" tabindex="-1">${textMarkup('下载设置')}</button>
     </div>
-    <div class="dmh-settings-editor-content dmh-download-content">
+    <div class="dmh-settings-editor-content dmh-download-content" id="dmh-download-content">
       <section class="dmh-download-pane" id="dmh-download-pane-manager" role="tabpanel" aria-labelledby="dmh-download-tab-manager" data-download-pane="manager" tabindex="0">
         <section class="dmh-settings-group" id="dmh-download-tasks" aria-labelledby="dmh-download-tasks-title" hidden>
           <h3 class="dmh-settings-group-title" id="dmh-download-tasks-title">${textMarkup('下载任务')} <small id="dmh-download-task-count"></small></h3>
           <ul id="dmh-download-task-list"></ul>
           <button class="dmh-template-reset" id="dmh-download-tasks-more" type="button">${textMarkup('显示更多')}</button>
         </section>
-        <section class="dmh-settings-group" aria-labelledby="dmh-destination-title">
-          <h3 class="dmh-settings-group-title" id="dmh-destination-title">${textMarkup('保存位置')}</h3>
-          <p class="dmh-setting-help">${textMarkup('默认保存到浏览器下载目录，也可选择本地文件夹。')}</p>
-          <p class="dmh-setting-help">${textMarkup('浏览器可能要求重新授权。若无法选择系统下载目录，请在其中新建一个子文件夹。')}</p>
-          <p id="dmh-download-directory" class="dmh-download-directory"></p>
-          <div class="dmh-download-controls">
-            <button class="dmh-blacklist-save" id="dmh-choose-directory" type="button">${textMarkup('选择文件夹')}</button>
-            <button class="dmh-template-reset" id="dmh-browser-directory" type="button">${textMarkup('使用浏览器下载目录')}</button>
+        <div class="dmh-settings-group dmh-destination-summary">
+          <div>
+            <span class="dmh-setting-help">${textMarkup('保存位置')}</span>
+            <p class="dmh-download-directory" id="dmh-directory-summary" dir="auto"></p>
           </div>
-        </section>
+          <button class="dmh-template-reset" id="dmh-edit-directory" type="button" aria-controls="dmh-download-pane-settings" ${attributeMarkup('aria-label', '修改保存位置')}>${textMarkup('修改')}</button>
+        </div>
         <section class="dmh-settings-group" aria-labelledby="dmh-batch-title">
           <h3 class="dmh-settings-group-title" id="dmh-batch-title">${textMarkup('批量下载')}</h3>
           <p class="dmh-setting-help">${textMarkup('仅下载当前搜索中已加载的可用文件，自动跳过已下载和进行中的任务。')}</p>
@@ -94,7 +91,17 @@ export function renderDownloadPanel(state?: AppState): string {
           </div>
         </section>
       </section>
-      <section class="dmh-download-pane" id="dmh-download-pane-ugoira" role="tabpanel" aria-labelledby="dmh-download-tab-ugoira" data-download-pane="ugoira" tabindex="0" hidden>
+      <section class="dmh-download-pane" id="dmh-download-pane-settings" role="tabpanel" aria-labelledby="dmh-download-tab-settings" data-download-pane="settings" tabindex="0" hidden>
+        <section class="dmh-settings-group" aria-labelledby="dmh-destination-title">
+          <h3 class="dmh-settings-group-title" id="dmh-destination-title">${textMarkup('保存位置')}</h3>
+          <p class="dmh-setting-help">${textMarkup('默认保存到浏览器下载目录，也可选择本地文件夹。')}</p>
+          <p class="dmh-setting-help">${textMarkup('浏览器可能要求重新授权。若无法选择系统下载目录，请在其中新建一个子文件夹。')}</p>
+          <p id="dmh-download-directory" class="dmh-download-directory" dir="auto"></p>
+          <div class="dmh-download-controls">
+            <button class="dmh-blacklist-save" id="dmh-choose-directory" type="button">${textMarkup('选择文件夹')}</button>
+            <button class="dmh-template-reset" id="dmh-browser-directory" type="button">${textMarkup('使用浏览器下载目录')}</button>
+          </div>
+        </section>
         <section class="dmh-settings-group" id="dmh-download-ugoira" aria-labelledby="dmh-download-ugoira-title">
           <h3 class="dmh-settings-group-title" id="dmh-download-ugoira-title">${textMarkup('动图下载')}</h3>
           ${state ? `<div class="dmh-ugoira-settings">${renderUgoiraSettings(state.ugoiraConvert)}</div>` : ''}
@@ -134,11 +141,13 @@ export function bindDownloadPanel(state: AppState): void {
   let preparingBatch = false;
   const updateToolbar = bindDownloadToolbar(opener, dialog);
   const tasks = bindDownloadTasks(id => state.adapter.getPostUrl(id));
-  type DownloadTab = 'manager' | 'history' | 'ugoira';
+  type DownloadTab = 'manager' | 'history' | 'settings';
   let activeTab: DownloadTab = 'manager';
   const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
   const panes = Array.from(dialog.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+  const content = get('dmh-download-content');
   const selectTab = (name: DownloadTab, focus = false) => {
+    if (name !== activeTab && content) content.scrollTop = 0;
     activeTab = name;
     for (const tab of tabs) {
       const selected = tab.dataset.downloadTab === activeTab;
@@ -167,6 +176,24 @@ export function bindDownloadPanel(state: AppState): void {
     });
   });
   selectTab(activeTab);
+  get('dmh-edit-directory')?.addEventListener('click', () => selectTab('settings', true));
+  const directory = get('dmh-download-directory');
+  const summary = get('dmh-directory-summary');
+  let renderedDirectory: string | undefined;
+  const renderDirectory = () => {
+    const name = downloads.directoryName;
+    if (renderedDirectory === name) return;
+    renderedDirectory = name;
+    for (const field of [directory, summary]) {
+      if (!field) continue;
+      if (name) {
+        // 用户文件夹名即使碰巧和翻译键相同，也应保留原文。
+        delete field.dataset.i18n;
+        field.textContent = name;
+      } else localizeText(field, '浏览器默认下载目录');
+    }
+    if (summary) summary.title = name;
+  };
   let historyLimit = 50;
   const error = (cause: unknown) => {
     if (cause instanceof Error && cause.name === 'AbortError') return;
@@ -295,8 +322,7 @@ export function bindDownloadPanel(state: AppState): void {
     setLabel('dmh-batch-selected', `下载已选（${picked.pending}）`);
     setLabel('dmh-batch-loaded', `下载已加载（${loadedScope.pending}）`);
     renderPreview();
-    const directory = get('dmh-download-directory');
-    if (directory) directory.textContent = downloads.directoryName || t('浏览器默认下载目录');
+    renderDirectory();
     const selected = get<HTMLButtonElement>('dmh-batch-selected');
     if (selected) selected.disabled = busy || !picked.pending;
     const loaded = get<HTMLButtonElement>('dmh-batch-loaded');
@@ -338,7 +364,6 @@ export function bindDownloadPanel(state: AppState): void {
   opener.addEventListener('click', () => {
     if (downloads.batch.running || downloads.getDownloadTasks(0).active.length) {
       selectTab('manager');
-      const content = dialog.querySelector('.dmh-download-content');
       if (content) content.scrollTop = 0;
     }
     dialog.showModal();

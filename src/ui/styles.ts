@@ -363,12 +363,20 @@ export function installStyles(): void {
     .dmh-download-tab:hover { color: var(--dmh-text-strong); background: var(--dmh-surface-muted); }
     .dmh-download-tab[aria-selected="true"] { color: var(--dmh-accent); border-bottom-color: var(--dmh-accent); }
     .dmh-download-tab:focus-visible { outline: 2px solid var(--dmh-focus-ring); outline-offset: -3px; }
+    @media (max-width: 480px) {
+      .dmh-download-tabs { padding: 0 6px; gap: 0; }
+      .dmh-download-tab { flex: 1 1 0; min-width: 0; padding: 4px 2px; white-space: normal; line-height: 1.2; }
+    }
     .dmh-download-content { display: flex; flex-direction: column; gap: 14px; }
     .dmh-download-pane { display: flex; flex-direction: column; gap: 14px; }
     .dmh-download-pane[hidden] { display: none; }
     .dmh-download-pane:focus-visible { outline: 2px solid var(--dmh-focus-ring); outline-offset: -2px; }
     .dmh-download-manager p { margin: 0; overflow-wrap: anywhere; }
     .dmh-download-directory { color: var(--dmh-text-strong); font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+    .dmh-settings-group.dmh-destination-summary { flex-direction: row; align-items: center; justify-content: space-between; padding-block: 10px; }
+    .dmh-destination-summary > div { min-width: 0; }
+    .dmh-destination-summary button { flex: none; }
+    #dmh-directory-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dmh-download-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
     .dmh-batch-summary { display: grid; gap: 5px; color: var(--dmh-text-muted); font: 13px/1.5 system-ui,sans-serif; font-variant-numeric: tabular-nums; }
     #dmh-app #dmh-batch-confirm { width: min(392px, calc(100vw - 24px)); }
