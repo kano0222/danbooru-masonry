@@ -101,11 +101,12 @@ export class DownloadScope {
   }
 
   // 保持瀑布流顺序，重复 ID 只入队一次。只对本次确认范围内的帖子进行筛选。
-  candidates(posts: Post[]) {
+  candidates(posts: Post[], includeSaved = false) {
     if (this.completeSource === posts && this.pending === posts.length) return posts.slice();
     const seen = new Set<string>();
     return posts.filter(post => {
-      if (this.entries.get(post.id) !== 'pending' || seen.has(post.id) || !canSelectDownload(post)) return false;
+      const status = this.entries.get(post.id);
+      if ((status !== 'pending' && !(includeSaved && status === 'saved')) || seen.has(post.id) || !canSelectDownload(post)) return false;
       seen.add(post.id);
       return true;
     });

@@ -16,6 +16,7 @@ export function createDownloadSelection(state: AppState) {
   const label = document.getElementById('dmh-selection-label');
   const clear = document.getElementById('dmh-selection-clear') as HTMLButtonElement | null;
   const submit = document.getElementById('dmh-selection-download') as HTMLButtonElement | null;
+  const options = document.getElementById('dmh-selection-options') as HTMLButtonElement | null;
   let active = false;
   let busy = false;
   let preparing = false;
@@ -61,6 +62,7 @@ export function createDownloadSelection(state: AppState) {
       const caption = preparing ? waiting : busy ? '队列运行中' : `下载 ${ids.pending} 张`;
       if (label.dataset.i18n !== caption) localizeText(label, caption);
     }
+    if (options) options.disabled = busy || !(ids.pending + ids.downloaded);
     if (submit) submit.disabled = busy || !ids.pending;
   }
 
@@ -170,6 +172,12 @@ export function createDownloadSelection(state: AppState) {
     clearCards,
     enter: () => setMode(true),
     selectAll,
+    restore(posts: Post[]) {
+      ids.reset(posts);
+      anchor = undefined;
+      syncMounted();
+      setMode(true);
+    },
     exit,
     preview(index: number, checkbox: boolean, open: (index: number) => void) {
       previewOrigin = { index, id: state.posts[index]?.id || '', checkbox };

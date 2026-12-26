@@ -122,7 +122,8 @@ export function renderShell(state: AppState): void {
         <button type="button" id="dmh-selection-all" aria-keyshortcuts="Control+A Meta+A" ${attributeMarkup('title', '全选已加载（Ctrl / ⌘ + A）')}>${textMarkup('全选')}</button>
         <button type="button" id="dmh-selection-invert" aria-keyshortcuts="I" ${attributeMarkup('title', '反选已加载（I）')}>${textMarkup('反选')}</button>
         <button type="button" id="dmh-selection-clear" disabled>${textMarkup('清空')}</button>
-        <button type="button" id="dmh-selection-download" disabled>${icons.download}<span id="dmh-selection-label"></span></button>
+        <div class="dmh-split"><button type="button" id="dmh-selection-download" disabled>${icons.download}<span id="dmh-selection-label"></span></button>
+          <button type="button" id="dmh-selection-options" disabled aria-haspopup="dialog" ${attributeMarkup('aria-label', '下载方式')}>▾</button></div>
         <button type="button" id="dmh-selection-exit" ${attributeMarkup('aria-label', '退出多选')} ${attributeMarkup('title', '退出多选')}>${icons.close}</button>
       </div>
       <main class="dmh-grid" id="dmh-grid"></main>
