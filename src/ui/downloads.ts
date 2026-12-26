@@ -2,6 +2,7 @@ import type { Post } from '../adapters/types';
 import type { AppState } from '../core/state';
 import { DIRECTORY_RESTORE_ERROR, DirectoryAccessError, downloads } from '../core/downloads';
 import { buildDownloadFilename, openPostInViewer, showExternalViewerPost, showSnackbar } from '../core/viewer';
+import { HistorySequence } from '../core/historySequence';
 import { createDownloadSelection } from './downloadSelection';
 import { canSelectDownload, DownloadScope } from '../core/downloadScope';
 import { escapeHtml } from '../utils/escape';
@@ -514,16 +515,18 @@ export function bindDownloadPanel(state: AppState): void {
     const enter = (post: Post, origin = capture(post.id)) => {
       if (!origin) return false;
       cancelPending();
+      const sequence = new HistorySequence(origin.records, origin.index, post);
       const scroll = content?.scrollTop ?? 0;
       const chromeHidden = state.viewerChromeHidden;
       state.viewerChromeHidden = false;
       state.downloadPreview = {
+        sequence,
         restore() {
           state.viewerChromeHidden = chromeHidden;
           state.openDownloadHistory?.();
           if (content) content.scrollTop = scroll;
-          const last = post;
-          origin.restore(last.id, origin.index);
+          const last = sequence.post;
+          origin.restore(last.id, sequence.index);
           if (!downloads.has(last.id)) return;
           state.resumeDownloadPreview = id => {
             if (id !== last.id || !dialog.open || activeTab !== 'history') return false;

@@ -1,4 +1,5 @@
 import type { BooruAdapter, Post } from '../adapters/types';
+import type { HistorySequence } from './historySequence';
 import type { DownloadSelection } from '../ui/downloadSelection';
 import { CARD_SIZE_OPTIONS, DEFAULT_CARD_WIDTH, LAYOUT_OPTIONS, type ListLayout } from './masonry';
 import { TagTranslationStore } from '../data/tagTranslation';
@@ -131,7 +132,7 @@ export interface AppState {
   viewerIndex: number;
   /** 独立于当前瀑布流索引的临时帖子。 */
   viewerPost: Post | null;
-  downloadPreview?: { restore: () => void; closing?: boolean };
+  downloadPreview?: { restore: () => void; closing?: boolean; sequence?: HistorySequence };
   resumeDownloadPreview?: (postId: string) => boolean;
   openDownloadHistory?: () => void;
   onViewerShown: ((postId: string) => void) | null;

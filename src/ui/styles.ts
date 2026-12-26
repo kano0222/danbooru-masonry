@@ -745,7 +745,10 @@ export function installStyles(): void {
     .dmh-viewer-next { right: 22px; }
     .dmh-viewer-info { position: absolute; top: 14px; left: 14px; z-index: 3; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; max-width: min(360px, 36vw); max-height: calc(100vh - 96px); overflow-x: hidden; overflow-y: auto; scrollbar-width: none; opacity: 1; transform: translateY(0); transition: opacity .18s ease, transform .18s ease; pointer-events: none; }
     .dmh-viewer-info::-webkit-scrollbar { display: none; width: 0; height: 0; }
-    .dmh-viewer.dmh-history-preview .dmh-viewer-nav { display: none; }
+    .dmh-viewer.dmh-history-preview .dmh-viewer-nav:disabled { opacity: .35; cursor: default; transform: translateY(-50%); }
+    .dmh-viewer.dmh-history-preview.dmh-chrome-hidden .dmh-viewer-nav { opacity: 0; }
+    #dmh-history-position { font-variant-numeric: tabular-nums; pointer-events: none; }
+    #dmh-history-position:empty { display: none; }
     #dmh-download-history .dmh-history-current { background: var(--dmh-accent-muted); border-radius: 5px; }
     #dmh-history-return { cursor: pointer; height: auto; min-height: 30px; line-height: 1.3; padding: 5px 10px; white-space: normal; }
     #dmh-history-message:empty { display: none; }
