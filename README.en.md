@@ -92,7 +92,7 @@ Download management is available in [0.8.0 Beta 1](https://github.com/kano0222/d
 
 - **Single images** — Click the download button on a thumbnail or in the viewer. A green check means the post is in your history. You can download it again.
 - **Multiple images** — Choose **Select images** in the toolbar, then **Download** to save files individually or ▾ → **Download as ZIP**.
-- **Manage downloads** — Open **Download manager** to check progress, retry failed tasks, search history, or change the destination.
+- **Manage downloads** — Open **Download manager** to check progress, retry failed tasks, search or back up history, or change the destination. If the original is unavailable, the script never substitutes a preview.
 
 ![Download manager demo showing batch options, animation formats, filename templates, task progress, and history search](docs/images/download-settings-en.png)
 
@@ -108,7 +108,7 @@ Loading pauses when an entire page is filtered out or cannot be displayed. Scrol
 
 ## Supported Sites and Limitations
 
-The script supports the HTTPS home and `/posts*` pages on `danbooru.donmai.us`, `safebooru.donmai.us`, `sonohara.donmai.us`, and `hijiribe.donmai.us`, plus local Danbooru instances at `http://localhost:3000` and `http://127.0.0.1:3000`. Adding user matches alone cannot enable other mirrors. See the [development guide (Chinese)](https://github.com/kano0222/danbooru-masonry/blob/main/docs/development.md#关键运行流程) for adapter details.
+The script supports the HTTPS home and `/posts*` pages on `danbooru.donmai.us`, `safebooru.donmai.us`, `sonohara.donmai.us`, `hijiribe.donmai.us`, and `shima.donmai.us`, plus local Danbooru instances at `http://localhost:3000` and `http://127.0.0.1:3000`. Sonohara and Hijiribe currently redirect to Shima. Update the installed local loader to include the new host. Adding user matches alone cannot enable other mirrors. See the [development guide (Chinese)](https://github.com/kano0222/danbooru-masonry/blob/main/docs/development.md#关键运行流程) for adapter details.
 
 For URLs supported by the adapter but absent from the default script matches, also add the URL to _User matches_: script editor - Settings - Includes/Excludes - User matches - Add.
 

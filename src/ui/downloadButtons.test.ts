@@ -131,7 +131,8 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   expect(card.classes.get('dmh-download-failed')).toBe(true);
   expect(card.element.innerHTML).toBe(icons.downloadFailed);
 
-  const batch = downloads.downloadBatch([{ post, filename: '9001.jpg' }]);
+  // 此按钮测试没有 IndexedDB，使用默认的包含已下载模式。
+  const batch = downloads.downloadBatch([{ post, filename: '9001.jpg' }], true);
   updateDownloadButton(viewer.element, '9002');
   card = button();
   updateDownloadButton(card.element, post.id);

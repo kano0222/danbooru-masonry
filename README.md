@@ -92,7 +92,7 @@
 
 - **下载图片**　点击缩略图或查看器中的下载按钮。绿色对勾表示已有下载记录，仍可再次下载。
 - **批量下载**　点击工具栏的「多选图片」，选好后点击「下载」逐个保存，或点 ▾ 选择「打包为 ZIP」。
-- **管理下载**　在「下载管理」中查看进度、重试失败任务、搜索记录或更改保存位置。
+- **管理下载**　在「下载管理」中查看进度、重试失败任务、搜索或备份记录、更改保存位置。原件不可用时不会用预览图代替。
 
 ![下载管理演示：切换批量下载方式和动图格式、编辑文件名模板、查看任务与搜索记录](docs/images/download-settings-zh.png)
 
@@ -108,7 +108,7 @@
 
 ## 支持范围与限制
 
-脚本支持 `danbooru.donmai.us`、`safebooru.donmai.us`、`sonohara.donmai.us`、`hijiribe.donmai.us` 的 HTTPS 首页及 `/posts*` 页面，以及 `http://localhost:3000`、`http://127.0.0.1:3000` 上的本地 Danbooru 实例。其他镜像不能仅通过添加用户匹配启用，开发适配说明见[开发指南](https://github.com/kano0222/danbooru-masonry/blob/main/docs/development.md#关键运行流程)。
+脚本支持 `danbooru.donmai.us`、`safebooru.donmai.us`、`sonohara.donmai.us`、`hijiribe.donmai.us`、`shima.donmai.us` 的 HTTPS 首页及 `/posts*` 页面，以及 `http://localhost:3000`、`http://127.0.0.1:3000` 上的本地 Danbooru 实例。Sonohara 和 Hijiribe 当前会跳转到 Shima，已安装的本地加载器需同步更新匹配范围。其他镜像不能仅通过添加用户匹配启用，开发适配说明见[开发指南](https://github.com/kano0222/danbooru-masonry/blob/main/docs/development.md#关键运行流程)。
 
 对适配器已支持但不在脚本默认匹配范围内的网址，还需加入 _用户匹配_（脚本编辑 → 设置 → 包括/排除 → 用户匹配 → 添加）。
 

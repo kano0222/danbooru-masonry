@@ -37,7 +37,7 @@ Split larger selections into batches. For GIF or MP4 conversion during packing, 
 
 - **Cancel** before the final save. Posts enter history only when the archive is saved successfully. A canceled or failed write may leave an empty file in a custom folder.
 - **One file fails** — The other files continue packing. Retry the failed item separately in the failure list.
-- **The archive fails to save** — Choose **Retry ZIP** in **Download tasks**. The script fetches the files again with the original filenames and animation settings and saves to the current destination. Only the latest archive on this page can be retried. Retry before reloading.
+- **The archive fails to save** — Choose **Retry ZIP** in **Download tasks**. The script fetches the files again with the original filenames and animation settings and saves to the current destination. If a file in the ZIP is downloading separately, wait for it to finish before retrying. Only the latest archive on this page can be retried. Retry before reloading.
 
 ## Destination and animations
 
@@ -64,8 +64,10 @@ Open **Download settings → Download filename templates**. Select a source fiel
 
 ## Download history
 
-**Clearing history affects all four sites and leaves saved files intact.** The same userscript in one browser profile shares records and badges by post ID across Danbooru, Safebooru, Sonohara, and Hijiribe. Switching accounts does not switch histories. Queues belong to the current page and folder permissions are site-specific.
+**Clearing history affects all five sites and leaves saved files intact.** The same userscript in one browser profile shares records and badges by post ID across Danbooru, Safebooru, Sonohara, Hijiribe, and Shima. Switching accounts does not switch histories. Queues belong to the current page and folder permissions are site-specific.
 
+- **Back up and restore** — Export a JSON file from the **Download history** menu. Import adds missing post IDs. Exporting and skipping downloaded posts both wait for history to load. If some records could not be saved, export a backup before reloading.
+- **Interrupted operations** — You can select the same file again after an interrupted import. Clearing history cancels pending imports. If removal of old data failed, back up any new records before clearing again.
 - **Search** by post ID, filename, or ZIP name. The default is 50 records per page. Choose 20 or 100 to change the saved preference. Enter a page number and press Enter to jump. A new search starts on the first page.
 - **Preview** by clicking a post ID. Ctrl / ⌘-click or middle-click to open the post in a new tab. If a post is unavailable, the list shows the reason.
 - **Browse and return** — Use the previous and next buttons, arrow keys, or wheel navigation when enabled to move across pages in search order. Move in the same direction again to skip a deleted post. Press Esc, close the viewer, or go back to return to the list with the last post highlighted.

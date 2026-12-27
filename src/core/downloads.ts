@@ -57,16 +57,18 @@ interface HistorySnapshot {
 }
 
 /**
- * 历史持久化抽象。四域名使用脚本存储，本地实例使用 IndexedDB；测试注入内存实现，避免新增依赖。
+ * 历史持久化抽象。受支持的 HTTPS 域名使用脚本存储，本地实例使用 IndexedDB；测试注入内存实现，避免新增依赖。
  */
 export interface DownloadHistoryStore {
+  generation?(): string;
+  hasChanges?(): boolean;
   load(): Promise<DownloadRecord[] | HistorySnapshot>;
   getVersion?(): Promise<number>;
   get?(id: string): Promise<DownloadRecord | null>;
   add(record: DownloadRecord): Promise<void | number>;
   subscribeHistory?(refresh: (id: string) => void): void;
   replaceAll?(records: DownloadRecord[]): Promise<void | number>;
-  /** 导入只补缺失项。ZIP 成功后在同一事务中更新包内帖子。 */
+  /** 导入只补缺失项。ZIP 成功后更新包内帖子，共享存储可能分批提交。 */
   merge?(records: DownloadRecord[], overwrite?: boolean): Promise<void | (HistorySnapshot & { added: number })>;
   clear(): Promise<void | number>;
   loadDirectoryHandle(): Promise<FsaDirectoryHandle | null>;
@@ -159,6 +161,7 @@ const HISTORY_TIMEOUT_MS = 10000;
 const TIMEOUT_MESSAGE = '下载超时，请稍后重试。';
 const RESTORE_TIMEOUT = '读取下载记录或保存位置超时，请重试。';
 class DownloadTimeoutError extends Error {}
+class HistoryReadError extends Error {}
 
 // 即使脚本管理器丢失回调，也要让队列继续。先判定超时，再取消底层请求。
 function withTimeout<T>(
@@ -448,7 +451,7 @@ export class DownloadManager {
   private directoryChanged = false;
   /** 历史或目录句柄持久化失败时的可展示错误；非空表示当前没有持久化保障。 */
   persistenceError = '';
-  /** 最近一次持久化操作是否成功；IndexedDB 不可用时为 false。 */
+  /** 有尚未写入的记录或无法确认存储状态时为 false。 */
   persistenceAvailable = true;
   /** 动图（ugoira）转换设置；由界面在状态加载或设置变化时同步。 */
   ugoiraSettings: UgoiraConvertSettings = { ...DEFAULT_UGOIRA_CONVERT_SETTINGS };
@@ -474,6 +477,9 @@ export class DownloadManager {
   private channelStarted = false;
   private syncQueue = Promise.resolve();
   private needsHistoryReload = false;
+  private clearRevision = 0;
+  private historyGeneration?: string;
+  private readonly unsaved = new Map<string, DownloadRecord>();
   private historyVersion = 0;
 
   constructor(options: DownloadManagerOptions = {}) {
@@ -702,19 +708,57 @@ export class DownloadManager {
     await this.restoreDirectory();
   }
 
+  /** 跳过已下载、备份和导入必须有完整的历史。普通下载仍可在存储不可用时保存文件。 */
+  async requireHistory() {
+    await this.ready();
+    const store = this.getStore();
+    // 油猴可能缺少监听 API，或在后台错过通知。导出和跳过判断前核对共享快照。
+    if (this.historyGeneration !== store.generation?.() || store.hasChanges?.()) this.needsHistoryReload = true;
+    if (this.needsHistoryReload) await this.queueSync('');
+    if (this.needsHistoryReload) throw new HistoryReadError('无法读取完整下载记录，请重试。');
+  }
+
+  private updatePersistence() {
+    if (this.needsHistoryReload) return;
+    this.persistenceAvailable = !this.unsaved.size;
+    this.persistenceError = this.unsaved.size ? '部分下载记录尚未保存，请在刷新前导出备份。' : '';
+  }
+
+  private reconcileRecord(current: DownloadRecord) {
+    const pending = this.unsaved.get(current.id);
+    if (!pending) return current;
+    if (current.downloadedAt < pending.downloadedAt ||
+        (current.downloadedAt === pending.downloadedAt && (current.filename !== pending.filename ||
+         current.archive !== pending.archive || current.url !== pending.url))) return pending;
+    this.unsaved.delete(current.id);
+    return current;
+  }
+
   private applyHistory(snapshot: HistorySnapshot | DownloadRecord[]): void {
-    const records = Array.isArray(snapshot) ? snapshot : snapshot.records;
+    let records = Array.isArray(snapshot) ? snapshot : snapshot.records;
+    const generation = this.getStore().generation?.();
+    if (generation !== this.historyGeneration) this.unsaved.clear();
+    this.historyGeneration = generation;
+    // 超时后可能迟交。仅保留尚未确认写入的会话记录，不自动写回已清空的历史。
+    if (this.unsaved.size) {
+      const merged = new Map(records.map(record => [record.id, this.reconcileRecord(record)]));
+      for (const [id, pending] of this.unsaved) merged.set(id, pending);
+      records = [...merged.values()];
+    }
     if (!Array.isArray(snapshot)) this.historyVersion = snapshot.version;
     this.setRecords(records.sort((a, b) => b.downloadedAt - a.downloadedAt));
     this.needsHistoryReload = false;
-    this.persistenceAvailable = true;
-    this.persistenceError = '';
+    this.updatePersistence();
   }
 
   private async reloadHistory(): Promise<void> {
     const revision = this.recordsRevision;
     try {
-      const records = await withTimeout(this.getStore().load(), HISTORY_TIMEOUT_MS, RESTORE_TIMEOUT);
+      const store = this.getStore();
+      const generation = store.generation?.();
+      this.historyGeneration ??= generation;
+      const records = await withTimeout(store.load(), HISTORY_TIMEOUT_MS, RESTORE_TIMEOUT);
+      if (generation !== store.generation?.()) return this.reloadHistory();
       if (revision !== this.recordsRevision) {
         // 期间有本地下载/导入写入，保留更新的内存记录，避免被旧快照覆盖。
         this.notify();
@@ -835,6 +879,7 @@ export class DownloadManager {
     this.batch.stopping = false;
     this.notify(this.queuedIds.size ? { queue: true } : undefined);
     try {
+      if (!includeSaved && (this.needsHistoryReload || this.getStore().hasChanges?.())) await this.requireHistory();
       for (const item of items) {
         if (this.batch.stopping) break;
         const id = normalizeId(item.post?.id);
@@ -857,6 +902,7 @@ export class DownloadManager {
             this.batch.skipped += 1;
           }
         } catch (error) {
+          if (error instanceof HistoryReadError) throw error;
           if (isCanceledError(error)) {
             if (id) this.batchItemStates.set(id, 'canceled');
             this.batch.canceled += 1;
@@ -975,9 +1021,17 @@ export class DownloadManager {
   }
 
   /** 导入历史；按 id 去重合并，返回新增记录数。格式或写入失败时 reject。 */
-  async importHistory(text: string): Promise<number> {
+  async importHistory(input: string | Blob): Promise<number> {
+    const store = this.getStore();
+    const revisionAtStart = this.clearRevision;
+    const generation = store.generation?.();
+    const text = typeof input === 'string' ? input : await input.text();
     const imported = parseHistoryFile(text);
-    const known = new Set(this.records.map((record) => record.id));
+    await this.requireHistory();
+    if (revisionAtStart !== this.clearRevision || generation !== store.generation?.()) {
+      throw new Error('下载记录已清空，请重试。');
+    }
+    const known = new Set(this.records.filter(r => !this.unsaved.has(r.id)).map(record => record.id));
     const additions: DownloadRecord[] = [];
     for (const record of imported) {
       if (known.has(record.id)) continue;
@@ -988,14 +1042,16 @@ export class DownloadManager {
     const revision = this.recordsRevision;
     let result: (HistorySnapshot & { added: number }) | void = undefined;
     try {
-      const store = this.getStore();
       if (store.merge) result = await store.merge(additions);
       else await store.replaceAll!([...additions, ...this.records]);
-      this.persistenceAvailable = true;
-      this.persistenceError = '';
+      if (generation !== store.generation?.()) throw new Error('下载记录已清空，请重试。');
     } catch (error) {
+      if (store.generation) await this.queueSync('');
+      const found = additions.filter(r => this.has(r.id) && !this.unsaved.has(r.id)).length;
       this.persistenceAvailable = false;
-      this.persistenceError = `导入的下载历史未能写入：${errorMessage(error)}`;
+      this.persistenceError = found && !this.needsHistoryReload
+        ? `导入中断，已确认 ${found} / ${additions.length} 条记录，请重试。`
+        : `导入的下载历史未能写入：${errorMessage(error)}`;
       this.notify();
       throw new Error(this.persistenceError);
     }
@@ -1012,15 +1068,28 @@ export class DownloadManager {
 
   /** 清空历史记录（只删记录，不删除已下载文件）。 */
   async clearHistory(): Promise<void> {
+    this.clearRevision++;
     let version: number | void;
+    const store = this.getStore();
+    const generation = store.generation?.();
     try {
-      version = await this.getStore().clear();
+      version = await store.clear();
     } catch (error) {
+      const switched = generation !== store.generation?.();
+      if (switched) {
+        this.unsaved.clear();
+        this.setRecords([]);
+        this.notify({ history: true });
+        await this.queueSync('');
+      }
       this.persistenceAvailable = false;
-      this.persistenceError = `清空下载历史失败：${errorMessage(error)}`;
+      this.persistenceError = switched ? '记录已清空，旧数据清理未完成，请再次清空。' : `清空下载历史失败：${errorMessage(error)}`;
       this.notify();
       throw new Error(this.persistenceError);
     }
+    this.unsaved.clear();
+    this.historyGeneration = store.generation?.();
+    this.needsHistoryReload = false;
     this.setRecords([]);
     if (typeof version === 'number') this.historyVersion = version;
     this.persistenceAvailable = true;
@@ -1030,14 +1099,14 @@ export class DownloadManager {
   }
 
   /** Hold the origin lock only while choosing and opening a new entry, never across a download. */
-  private async openArchive(directory: FsaDirectoryHandle, requested: string, signal: AbortSignal) {
+  private async openOutput(directory: FsaDirectoryHandle, requested: string, signal: AbortSignal) {
     const open = async () => {
       const name = await this.getAvailableFilename(directory, requested, signal);
       const key = reservationKeyFor(directory, name);
       let stream: FsaWritableStream | undefined;
       try {
         signal.throwIfAborted();
-        if (await withTimeout(fileExists(directory, name))) throw new Error('目标文件已经存在，请重新打包。');
+        if (await withTimeout(fileExists(directory, name))) throw new Error('目标文件已经存在，请重试。');
         signal.throwIfAborted();
         const file = await withTimeout(directory.getFileHandle(name, { create: true }));
         signal.throwIfAborted();
@@ -1050,7 +1119,7 @@ export class DownloadManager {
           }
           signal.throwIfAborted();
         };
-        if (initial.size) throw new Error('目标文件已经存在，请重新打包。');
+        if (initial.size) throw new Error('目标文件已经存在，请重试。');
         signal.throwIfAborted();
         const opening = file.createWritable({ mode: 'exclusive' });
         try {
@@ -1089,6 +1158,9 @@ export class DownloadManager {
   retryArchive() {
     const failed = this.archiveFailure;
     if (!failed) return Promise.resolve();
+    if (failed.items.some(item => this.isDownloading(item.post.id))) {
+      return Promise.reject(new Error('压缩包中有文件正在下载，请等待完成后重新打包。'));
+    }
     return this.downloadArchive(failed.items, failed.name, failed.includeSaved, failed.settings);
   }
 
@@ -1121,12 +1193,13 @@ export class DownloadManager {
     this.notify({ queue: true, archiveButtons: true });
 
     let directory: FsaDirectoryHandle | null = null;
-    let targetFile: Awaited<ReturnType<DownloadManager['openArchive']>> | undefined;
+    let targetFile: Awaited<ReturnType<DownloadManager['openOutput']>> | undefined;
     let browserSaving = false;
     let saved = false;
     const records: DownloadRecord[] = [];
     try {
-      await this.ready();
+      if (includeSaved) await this.ready();
+      else await this.requireHistory();
       signal.throwIfAborted();
       if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
       directory = this.directoryHandle;
@@ -1141,7 +1214,7 @@ export class DownloadManager {
           return;
         }
         if (!targetFile) {
-          targetFile = await this.openArchive(directory, state.name, signal);
+          targetFile = await this.openOutput(directory, state.name, signal);
           state.name = tracker.filename = targetFile.name;
         }
         signal.throwIfAborted();
@@ -1247,10 +1320,12 @@ export class DownloadManager {
 
   private async persistArchive(records: DownloadRecord[]) {
     const revision = this.recordsRevision;
+    let generation: string | undefined;
     const ids = new Set(records.map(record => record.id));
     const combined = () => [...records, ...this.records.filter(record => !ids.has(record.id))];
     try {
       const store = this.getStore();
+      generation = store.generation?.();
       const write = store.merge ? store.merge(records, true) : store.replaceAll!(combined());
       let late = false;
       const commit = write.then(result => {
@@ -1259,10 +1334,17 @@ export class DownloadManager {
         return result;
       });
       const result = await withTimeout(commit, HISTORY_TIMEOUT_MS, '历史写入超时', () => { late = true; });
-      if (revision !== this.recordsRevision) await this.queueSync('');
+      if (revision !== this.recordsRevision || generation !== store.generation?.()) await this.queueSync('');
       else this.applyHistory(typeof result === 'object' ? result : combined());
     } catch (error) {
+      // 本页已处理清空时不再补回旧代记录。未收到通知时由下方完整同步核对代号。
+      if (generation !== undefined && generation !== this.historyGeneration) {
+        await this.queueSync('');
+        return;
+      }
+      for (const record of records) this.unsaved.set(record.id, record);
       this.setRecords(combined());
+      if (this.getStore().generation) await this.queueSync('');
       this.persistenceAvailable = false;
       this.persistenceError = `文件已保存，但下载历史未能写入：${errorMessage(error)}`;
     }
@@ -1284,6 +1366,7 @@ export class DownloadManager {
     let requestedName = typeof filename === 'string' ? filename : '';
     try {
       await this.ready();
+      if (!force && this.batchItemId === id && this.needsHistoryReload) await this.requireHistory();
       signal?.throwIfAborted();
       if (this.has(id) && !force) {
         // 已在历史中：清除旧的失败标记，按跳过处理。
@@ -1348,10 +1431,11 @@ export class DownloadManager {
           this.afterHistoryChanged(id, version);
         });
         await withTimeout(write, HISTORY_TIMEOUT_MS, '历史写入超时');
-        this.persistenceAvailable = true;
-        this.persistenceError = '';
+        this.unsaved.delete(id);
+        this.updatePersistence();
       } catch (error) {
         timedOut = error instanceof DownloadTimeoutError;
+        this.unsaved.set(id, record);
         this.persistenceAvailable = false;
         this.persistenceError = `文件已保存，但下载历史未能写入：${errorMessage(error)}`;
       }
@@ -1359,7 +1443,7 @@ export class DownloadManager {
     } catch (error) {
       // 明确取消（用户中止）不计入失败；其余错误按帖子 id 去重记录，保留最近一次。
       if (signal?.aborted) throw abortError(signal);
-      if (!isCanceledError(error) && (force || !this.has(id))) {
+      if (!(error instanceof HistoryReadError) && !isCanceledError(error) && (force || !this.has(id))) {
         this.recordFailure(
           post,
           id,
@@ -1434,22 +1518,19 @@ export class DownloadManager {
     blob: Blob,
     filename: string,
   ): Promise<string> {
-    const savedName = await this.getAvailableFilename(directory, filename);
-    const reservationKey = reservationKeyFor(directory, savedName);
+    // 与整包共用创建锁、独占流与提交前校验。进入保存阶段后不再接受用户取消。
+    let target: Awaited<ReturnType<DownloadManager['openOutput']>> | undefined;
     try {
-      const fileHandle = await withTimeout(directory.getFileHandle(savedName, { create: true }));
-      const writable = await withTimeout(fileHandle.createWritable());
-      try {
-        await withTimeout(writable.write(blob));
-        await withTimeout(writable.close());
-      } catch (error) {
-        // 中止写入也可能挂起，不能让清理操作阻塞队列。
-        void writable.abort().catch(() => {});
-        throw new Error(`写入文件失败：${errorMessage(error)}`);
-      }
-      return savedName;
+      target = await this.openOutput(directory, filename, new AbortController().signal);
+      await withTimeout(target.stream.write(blob));
+      await target.verify();
+      await withTimeout(target.stream.close());
+      return target.name;
+    } catch (error) {
+      if (target) void target.stream.abort().catch(() => {});
+      throw new Error(`写入文件失败：${errorMessage(error)}`);
     } finally {
-      this.reservedNames.delete(reservationKey);
+      if (target) this.reservedNames.delete(target.key);
     }
   }
 
@@ -1736,20 +1817,23 @@ export class DownloadManager {
     const store = this.getStore();
     for (;;) {
       const revision = this.recordsRevision;
+      const generation = store.generation?.();
       if (!this.needsHistoryReload && version !== undefined && version <= this.historyVersion) return;
       const contiguous = store.getVersion ? version === this.historyVersion + 1 : true;
-      if (id && contiguous && store.get && !this.needsHistoryReload) {
+      if (id && contiguous && store.get && !this.needsHistoryReload && this.historyGeneration === generation) {
         const record = await withTimeout(store.get(id), HISTORY_TIMEOUT_MS, RESTORE_TIMEOUT).catch(() => null);
-        if (revision !== this.recordsRevision) continue;
+        if (revision !== this.recordsRevision || generation !== store.generation?.()) continue;
         if (record?.id === id) {
+          const current = this.reconcileRecord(record);
+          this.updatePersistence();
           if (version !== undefined) this.historyVersion = version;
-          this.upsertRecord(record);
+          this.upsertRecord(current);
           return;
         }
       }
       // 导入、清空、旧版通知或记录已被清除时，以数据库快照为准。
       const records = await withTimeout(store.load(), HISTORY_TIMEOUT_MS, RESTORE_TIMEOUT);
-      if (revision !== this.recordsRevision) continue;
+      if (revision !== this.recordsRevision || generation !== store.generation?.()) continue;
       this.applyHistory(records);
       this.notify({ history: true });
       return;
@@ -1786,10 +1870,15 @@ function downloadTarget(post: Post, filename: DownloadBatchItem['filename'], ugo
 }
 
 function getDownloadUrl(post: Post): string {
-  for (const candidate of [post.fileUrl, post.largeUrl, post.sampleUrl, post.viewerUrl]) {
-    if (typeof candidate === 'string' && isHttpUrl(candidate)) return candidate;
+  // 样图和播放资源不能代替原件。
+  if (!post.fileUrl || !isHttpUrl(post.fileUrl)) return '';
+  try {
+    const url = new URL(post.fileUrl);
+    if (post.isUgoira && !/\.zip$/i.test(url.pathname)) return '';
+  } catch {
+    return '';
   }
-  return '';
+  return post.fileUrl;
 }
 
 // 读取或导入历史时，每条记录都需要校验，避免逐条查找沙箱全局对象。

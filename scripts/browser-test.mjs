@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-const mirrors = ['safebooru', 'sonohara', 'hijiribe'];
+const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
+  historyStartup,
   ...Object.fromEntries(mirrors.map(host => [host, mirror])),
   sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
   historyReturn, historyBrowse, historyNavigation, historyUpdatesEn,
@@ -110,8 +111,64 @@ async function mount(name) {
     fileExt: 'jpg', tags: [], tagGroups: { artist: [], character: [], copyright: [], general: [], meta: [] },
     width: 200, height: 250, available: true, source: '', viewerUrl: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>',
   }));
+  if (name === 'historyStartup') {
+    const load = store.load.bind(store);
+    await store.add({ id: '1', filename: 'one.jpg', url: app.posts[0].fileUrl, downloadedAt: 1, source: '' });
+    store.load = () => new Promise(resolve => {
+      window.finishRestore = () => { store.load = load; resolve(load()); };
+    });
+    mount();
+    return;
+  }
   mount();
   await downloads.ready();
+}
+
+async function historyStartup({ page, click }) {
+  await click('download-tab-history');
+  await click('history-actions');
+  await page.evaluate(() => {
+    const { app, appendCards } = window.fixture;
+    appendCards(app, app.posts.slice(0, 1), 0, () => {});
+    const create = URL.createObjectURL;
+    URL.createObjectURL = blob => {
+      if (blob.type === 'application/json') window.backup = blob;
+      return create(blob);
+    };
+    HTMLAnchorElement.prototype.click = () => {};
+  });
+  await click('export-downloads');
+  assert.equal(await page.evaluate(() => !!window.backup), false);
+  await page.evaluate(() => {
+    document.getElementById('dmh-download-manager').close();
+    document.querySelector('.dmh-card-download-button').click();
+    window.finishRestore();
+  });
+  await page.waitForFunction(() => window.backup && window.requests.length === 1);
+  assert.deepEqual(await page.evaluate(async () => JSON.parse(await window.backup.text()).map(r => r.id)), ['1']);
+  await page.evaluate(async () => {
+    window.requests[0].onload();
+    const { downloads, app } = window.fixture;
+    await downloads.ready();
+    app.openDownloadHistory();
+  });
+  await page.waitForFunction(() => !window.fixture.downloads.hasActiveDownloads);
+  await page.evaluate(() => {
+    const input = document.getElementById('dmh-import-download-file');
+    const files = new DataTransfer();
+    files.items.add(new File([window.backup], 'backup.json'));
+    input.files = files.files;
+    File.prototype.text = () => new Promise(resolve => {
+      window.finishRead = () => resolve(window.backup.text());
+    });
+    input.dispatchEvent(new Event('change'));
+    window.confirm = () => true;
+    document.getElementById('dmh-clear-downloads').click();
+  });
+  await page.waitForFunction(() => window.fixture.downloads.records.length === 0);
+  await page.evaluate(() => window.finishRead());
+  await page.waitForFunction(() => document.getElementById('dmh-download-error').textContent.includes('已清空'));
+  assert.deepEqual(await page.evaluate(() => window.fixture.downloads.getStore().load()), []);
 }
 
 async function sharedHistory({ page }) {
@@ -143,10 +200,20 @@ async function sharedHistory({ page }) {
     await tab.waitForFunction(() => window.fixture.downloads.has('42'));
     assert.equal(await tab.evaluate(() => window.fixture.downloads.records[0].archive), 'batch.zip');
   }
+  const shima = pages.find(tab => new URL(tab.url()).hostname === 'shima.donmai.us');
+  assert(shima);
+  await shima.evaluate(() => window.fixture.downloads.importHistory(JSON.stringify([
+    { id: '43', filename: 'shima.png', downloadedAt: 2000, url: 'https://cdn.donmai.us/43.png' },
+  ])));
+  for (const tab of pages.filter(p => p !== shima)) {
+    await sync(shima, tab);
+    await tab.waitForFunction(() => window.fixture.downloads.has('43'));
+    assert.deepEqual(await tab.evaluate(() => window.fixture.downloads.records.map(r => r.id)), ['43', '42']);
+  }
   await pages[1].evaluate(() => window.fixture.downloads.clearHistory());
   for (const tab of pages.filter(p => p !== pages[1])) {
     await sync(pages[1], tab);
-    await tab.waitForFunction(() => !window.fixture.downloads.has('42'));
+    await tab.waitForFunction(() => window.fixture.downloads.records.length === 0);
   }
 }
 
@@ -679,9 +746,13 @@ async function archiveFiles({ page }) {
       const start = 30 + data.getUint16(26, true) + data.getUint16(28, true);
       contents.push(new TextDecoder().decode(new Uint8Array(data.buffer, start, size)));
     }
-    return contents.sort();
+    await Promise.all([downloads.redownload(app.posts[0], 'same.jpg'), second.redownload(app.posts[1], 'same.jpg')]);
+    const singles = await Promise.all(['same.jpg', 'same (1).jpg'].map(async name =>
+      (await (await dir.getFileHandle(name)).getFile()).text()));
+    return [contents.sort(), singles.sort()];
   });
-  assert.deepEqual(result, ['https://cdn.donmai.us/1.jpg', 'https://cdn.donmai.us/2.jpg']);
+  const expected = ['https://cdn.donmai.us/1.jpg', 'https://cdn.donmai.us/2.jpg'];
+  assert.deepEqual(result, [expected, expected]);
 }
 
 async function archiveStream({ page }) {

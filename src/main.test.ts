@@ -108,6 +108,10 @@ function clickTag(tag: string, options: Partial<MouseEvent> = {}, type = 'click'
 beforeEach(() => {
   vi.clearAllMocks();
   nodes = new Map();
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    queueMicrotask(() => callback(performance.now()));
+    return 1;
+  });
   vi.stubGlobal('location', {
     href: 'https://danbooru.donmai.us/posts?tags=old&dmh=1',
     pathname: '/posts',

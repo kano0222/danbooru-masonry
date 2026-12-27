@@ -374,9 +374,8 @@ export function downloadPost(
   const alreadyDownloaded = downloads.has(post.id);
   const name = buildDownloadFilename(post, filenameTemplates);
   if (alreadyDownloaded) downloadNotice(t('已下载过，正在重新下载'));
-  const task = alreadyDownloaded
-    ? downloads.redownload(post, name)
-    : downloads.download(post, name);
+  // 手动点击始终请求保存。初始化期间恢复的旧记录只影响提示，不能吞掉这次点击。
+  const task = downloads.redownload(post, name);
   void task.then(result => {
     if (result === 'downloaded') notifyFile(post.id);
   }).catch((error: unknown) => {

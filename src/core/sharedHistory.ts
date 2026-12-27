@@ -24,7 +24,7 @@ function read(keys: string[]): Record<string, unknown> {
 }
 
 function changeToken() {
-  return GM_getValue<{ token: string }>(CHANGE)?.token;
+  return prefix() + (GM_getValue<{ token: string }>(CHANGE)?.token ?? '');
 }
 
 // 后台页面的 setTimeout 会被限速，分批让出主线程时使用消息任务。
@@ -44,7 +44,7 @@ function signal(id = '') {
   GM_setValue(CHANGE, { id, token: crypto.randomUUID() });
 }
 
-/** 同一脚本的四个入口共用投稿记录，目录句柄始终归原站管理。 */
+/** 同一脚本的各站点共用投稿记录，目录句柄始终归原站管理。 */
 export class SharedHistoryStore implements DownloadHistoryStore {
   private lastRead?: string;
 
@@ -54,6 +54,8 @@ export class SharedHistoryStore implements DownloadHistoryStore {
   ) {}
 
   loadDirectoryHandle() { return this.local.loadDirectoryHandle(); }
+  generation() { return prefix(); }
+  hasChanges() { return this.lastRead !== changeToken(); }
   saveDirectoryHandle(handle: Parameters<DownloadHistoryStore['saveDirectoryHandle']>[0]) {
     return this.local.saveDirectoryHandle(handle);
   }
@@ -65,7 +67,7 @@ export class SharedHistoryStore implements DownloadHistoryStore {
       });
     }
     const reconcile = () => {
-      if (!document.hidden && this.lastRead !== changeToken()) refresh('');
+      if (!document.hidden && this.hasChanges()) refresh('');
     };
     document.addEventListener('visibilitychange', reconcile);
     window.addEventListener('pageshow', reconcile);
@@ -102,31 +104,37 @@ export class SharedHistoryStore implements DownloadHistoryStore {
   async merge(records: DownloadRecord[], overwrite = false) {
     const base = prefix();
     let added = 0;
-    for (let i = 0; i < records.length; i += CHUNK) {
-      if (base !== prefix()) throw new Error('下载记录已清空，请重试。');
-      const batch = records.slice(i, i + CHUNK);
-      const existing = read(batch.map(r => base + r.id));
-      const changes: Record<string, DownloadRecord> = {};
-      for (const record of batch) {
-        const key = base + record.id;
-        const old = changes[key] ?? this.parse(existing[key]);
-        if (old && !overwrite) continue;
-        if (!old) added++;
-        changes[key] = record;
+    try {
+      for (let i = 0; i < records.length; i += CHUNK) {
+        if (base !== prefix()) throw new Error('下载记录已清空，请重试。');
+        const batch = records.slice(i, i + CHUNK);
+        const existing = read(batch.map(r => base + r.id));
+        const changes: Record<string, DownloadRecord> = {};
+        for (const record of batch) {
+          const key = base + record.id;
+          const old = changes[key] ?? this.parse(existing[key]);
+          if (old && !overwrite) continue;
+          if (!old) added++;
+          changes[key] = record;
+        }
+        if (Object.keys(changes).length && typeof GM_setValues === 'function') GM_setValues(changes);
+        else for (const [key, value] of Object.entries(changes)) GM_setValue(key, value);
+        if (i + CHUNK < records.length) await yieldToPage();
       }
-      if (Object.keys(changes).length && typeof GM_setValues === 'function') GM_setValues(changes);
-      else for (const [key, value] of Object.entries(changes)) GM_setValue(key, value);
-      if (i + CHUNK < records.length) await yieldToPage();
+    } finally {
+      // 批量接口也可能部分写入。失败时仍要求其他页面重新读取，清空后沿用清空通知。
+      if (base === prefix()) signal();
     }
-    signal();
-    return { records: await this.load(), added, version: 0 };
+    const snapshot = await this.load();
+    if (base !== prefix()) throw new Error('下载记录已清空，请重试。');
+    return { records: snapshot, added, version: 0 };
   }
 
   async clear() {
-    const old = prefix();
+    // 只删除切换前已存在的记录，包括上次删除失败遗留的旧代记录。
+    const keys = GM_listValues().filter(key => key.startsWith(ROOT + 'records.'));
     GM_setValue(GENERATION, crypto.randomUUID());
     signal();
-    const keys = GM_listValues().filter(key => key.startsWith(old));
     for (let i = 0; i < keys.length; i += CHUNK) {
       const batch = keys.slice(i, i + CHUNK);
       if (typeof GM_deleteValues === 'function') GM_deleteValues(batch);

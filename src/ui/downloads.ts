@@ -512,7 +512,8 @@ export function bindDownloadPanel(state: AppState): void {
     let exitedRevision: number | undefined;
     run(async () => {
       try {
-        await downloads.ready();
+        if (includeSaved) await downloads.ready();
+        else await downloads.requireHistory();
         if (stale() || downloads.batch.running) return;
         // 确认、恢复历史和授权后逐步收窄范围，不能因其他标签页清空历史而扩大。
         const eligible = (post: Post) => {
@@ -726,18 +727,20 @@ export function bindDownloadPanel(state: AppState): void {
   get('dmh-import-download-file')?.addEventListener('change', event => {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
-    if (file) run(async () => { await downloads.importHistory(await file.text()); input.value = ''; render(); });
+    input.value = '';
+    if (file) run(async () => { await downloads.importHistory(file); render(); });
   });
-  get('dmh-export-downloads')?.addEventListener('click', () => {
+  get('dmh-export-downloads')?.addEventListener('click', () => run(async () => {
+    await downloads.requireHistory();
     const url = URL.createObjectURL(new Blob([downloads.exportHistory()], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = `danbooru-download-history-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
+  }));
   get('dmh-clear-downloads')?.addEventListener('click', () => {
-    const prompt = sharedHistoryHost() ? '清空四个站点的下载记录？已保存的文件会保留。' : '清空下载记录？已保存的文件会保留。';
+    const prompt = sharedHistoryHost() ? '清空五个站点的下载记录？已保存的文件会保留。' : '清空下载记录？已保存的文件会保留。';
     if (window.confirm(t(prompt))) run(async () => { await downloads.clearHistory(); render(); });
   });
   let scheduledRender = 0;

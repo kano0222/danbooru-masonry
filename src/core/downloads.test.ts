@@ -230,7 +230,7 @@ describe('DownloadManager.download', () => {
     expect(manager.directoryRestoreFailed).toBe(true);
     expect(manager.persistenceError).toBeFalsy();
     await expect(manager.prepareDirectory()).rejects.toThrow('无法恢复下载文件夹');
-    await expect(manager.download(makePost({ isUgoira: true }), '1.gif')).rejects.toThrow('无法恢复下载文件夹');
+    await expect(manager.download(makePost({ isUgoira: true, fileUrl: 'https://example.org/a.zip' }), '1.gif')).rejects.toThrow('无法恢复下载文件夹');
     await expect(manager.downloadBatch([{ post: makePost(), filename: '1.png' }])).rejects.toThrow('无法恢复下载文件夹');
     expect(manager.batch.running).toBe(false);
     expect(gm.calls).toHaveLength(0);
@@ -515,6 +515,22 @@ describe('DownloadManager.download', () => {
     });
   });
 
+  it('keeps unsaved records visible across unrelated writes until they are persisted', async () => {
+    const { manager, store } = createManager({ gmDownload: request => request.onload?.() });
+    store.failAdd = true;
+    await manager.download(makePost(), '1.png');
+    store.failAdd = false;
+    await manager.download(makePost({ id: '2' }), '2.png');
+    expect(manager.persistenceAvailable).toBe(false);
+    expect(manager.persistenceError).toContain('尚未保存');
+    expect(JSON.parse(manager.exportHistory())).toHaveLength(2);
+    expect(store.records).toHaveLength(1);
+    await manager.redownload(makePost(), '1.png');
+    expect(manager.persistenceAvailable).toBe(true);
+    expect(manager.persistenceError).toBe('');
+    expect(store.records).toHaveLength(2);
+  });
+
   it('surfaces persistence failure instead of pretending the history was saved', async () => {
     const { manager, store, gm } = createManager();
     store.failAdd = true;
@@ -531,6 +547,21 @@ describe('DownloadManager.download', () => {
 });
 
 describe('DownloadManager.downloadBatch', () => {
+  it('retries a failed restore before skipping saved posts and blocks incomplete history', async () => {
+    const { manager, store, gm, xhr } = createManager();
+    const items = [{ post: makePost(), filename: '1.png' }];
+    store.records = [{ id: '1', filename: '1.png', url: 'https://x/1.png', downloadedAt: 1, source: '' }];
+    store.failLoad = true;
+    await manager.ready();
+    await expect(manager.downloadBatch(items)).rejects.toThrow('完整下载记录');
+    await expect(manager.downloadArchive(items, 'test')).rejects.toThrow('完整下载记录');
+    expect(manager.batch.running).toBe(false);
+    store.failLoad = false;
+    await manager.downloadBatch(items);
+    expect(manager.batch.skipped).toBe(1);
+    expect(gm.calls).toHaveLength(0);
+    expect(xhr.calls).toHaveLength(0);
+  });
   it('skips 5000 history hits without computing their filenames or refreshing individual buttons', async () => {
     const { manager, store, gm } = createManager();
     store.records = Array.from({ length: 5000 }, (_, index) => ({
@@ -842,6 +873,45 @@ describe('DownloadManager directory mode', () => {
     expect(manager.isDownloading('1')).toBe(false);
     expect(manager.has('1')).toBe(false);
     await expect(manager.download(makePost(), '1.png')).resolves.toBe('downloaded');
+  });
+
+  it.each(['png', 'zip'])('never saves a preview as an unavailable %s original', async ext => {
+    const { manager, gm, xhr } = createManager();
+    const post = makePost({ fileUrl: '', fileExt: ext, isUgoira: ext === 'zip', largeUrl: 'https://example.org/sample.jpg' });
+    await expect(manager.download(post, 'a.' + ext)).rejects.toThrow('可下载的文件');
+    await expect(manager.downloadArchive([{ post, filename: 'a.' + ext }], 'pack')).rejects.toThrow('没有可打包');
+    expect(gm.calls).toHaveLength(0);
+    expect(xhr.calls).toHaveLength(0);
+    expect(manager.records).toEqual([]);
+  });
+
+  it('rejects non-ZIP originals before conversion', async () => {
+    const { manager, xhr } = createManager();
+    manager.ugoiraSettings.format = 'gif';
+    await expect(manager.download(makePost({ isUgoira: true }), 'a.gif')).rejects.toThrow('可下载的文件');
+    expect(xhr.calls).toHaveLength(0);
+  });
+
+  it('keeps a system AbortError during file creation retryable', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { manager, store } = createManager();
+    store.handle = new FakeDirectoryHandle('pics');
+    vi.spyOn(FakeFileHandle.prototype, 'createWritable').mockRejectedValueOnce(new DOMException('disk', 'AbortError'));
+    await manager.downloadBatch([{ post: makePost(), filename: 'a.png' }]);
+    expect(manager.batch).toMatchObject({ failed: 1, canceled: 0 });
+    expect(manager.failures.get('1')?.message).toContain('disk');
+    await expect(manager.retryFailed('1')).resolves.toBe('downloaded');
+  });
+
+  it('aborts a single save when the destination changes just before commit', async () => {
+    const { manager, store } = createManager();
+    const dir = new FakeDirectoryHandle('test');
+    store.handle = dir;
+    vi.spyOn(FakeFileHandle.prototype, 'getFile')
+      .mockResolvedValueOnce({ size: 0 }).mockResolvedValueOnce({ size: 0 }).mockResolvedValueOnce({ size: 20 });
+    await expect(manager.download(makePost(), 'image.png')).rejects.toThrow('目标文件已被修改');
+    expect(dir.writables.get('image.png')).toMatchObject({ aborted: true, closed: false });
+    expect(store.records).toEqual([]);
   });
 
   it('saves the blob to the selected directory and avoids overwriting duplicates', async () => {
@@ -1277,6 +1347,28 @@ describe('cross-tab download history', () => {
     const receive = (id?: string, version?: number) => channel.onmessage?.({ data: { type: 'history-changed', id, version } });
     return { ...createManager({ store, broadcastChannel: () => channel }), store, load, receive, channel };
   }
+
+  it('does not replace an unsaved redownload with stale keyed or full updates', async () => {
+    const { manager, store, gm, receive } = setup();
+    store.records = [row('1', 1)];
+    store.failAdd = true;
+    const work = manager.redownload(makePost(), 'new.png');
+    await tick();
+    gm.calls[0].onload?.();
+    await work;
+    receive('1');
+    await tick();
+    expect(manager.records[0].filename).toBe('new.png');
+    receive();
+    await tick();
+    expect(manager.records[0].filename).toBe('new.png');
+    expect(manager.persistenceAvailable).toBe(false);
+    await manager.clearHistory();
+    receive();
+    await tick();
+    expect(manager.records).toEqual([]);
+    expect(manager.persistenceAvailable).toBe(true);
+  });
 
   it('notifies after a timed-out write eventually commits', async () => {
     vi.useFakeTimers();
@@ -1829,6 +1921,25 @@ describe('DownloadManager.isQueued', () => {
 describe('ZIP downloads', () => {
   const items = ['1', '2', '3'].map(id => ({ post: makePost({ id }), filename: '图.png' }));
 
+  it('preserves the original retry when one of its files is downloading separately', async () => {
+    const { manager, gm } = createManager();
+    const original = manager.downloadArchive(items, 'pack', true);
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    gm.calls[0].onerror?.({});
+    await expect(original).rejects.toThrow();
+    const single = manager.download(items[0].post, 'one.png');
+    await expect(manager.retryArchive()).rejects.toThrow('正在下载');
+    expect(manager.archiveFailure?.items).toHaveLength(3);
+    gm.calls[1].onload?.();
+    await single;
+    const retry = manager.retryArchive();
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(3));
+    gm.calls[2].onload?.();
+    await retry;
+    expect(manager.batch.completed).toBe(3);
+    expect(manager.archiveFailure).toBeUndefined();
+  });
+
   it('streams distinct safe names in order, skips duplicates and restores archive metadata', async () => {
     const { manager, store, xhr } = createManager();
     const dir = new FakeDirectoryHandle('zip');
@@ -1938,7 +2049,7 @@ describe('ZIP downloads', () => {
     const { manager, store } = createManager();
     store.handle = new FakeDirectoryHandle('zip');
     await manager.downloadArchive([items[0]], 'original');
-    const invalid = { post: makePost({ isUgoira: true }), filename: 'x.zip' };
+    const invalid = { post: makePost({ isUgoira: true, fileUrl: 'https://example.org/a.zip' }), filename: 'x.zip' };
     manager.ugoiraSettings.format = 'webm';
     await manager.downloadArchive([invalid, items[1]], 'retry', true);
     expect(manager.failures.has('1')).toBe(true);
@@ -1997,7 +2108,7 @@ describe('ZIP downloads', () => {
       convertUgoira: async () => new Blob(['converted']),
     });
     manager.ugoiraSettings.format = 'mp4';
-    const work = manager.downloadArchive([{ post: makePost({ isUgoira: true }), filename: 'movie.zip' }], 'test');
+    const work = manager.downloadArchive([{ post: makePost({ isUgoira: true, fileUrl: 'https://example.org/a.zip' }), filename: 'movie.zip' }], 'test');
     await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
     gm.calls[0].onload?.();
     await work;
