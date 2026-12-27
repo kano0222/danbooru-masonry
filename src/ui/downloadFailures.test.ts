@@ -15,6 +15,7 @@ class FakeElement {
   id: string;
   className = '';
   hidden = false;
+  disabled = false;
   textContent = '';
   dataset: Record<string, string> = {};
   tabIndex = -1;
@@ -55,6 +56,8 @@ interface Harness {
   failureList: FakeElement;
   failureMore: FakeElement;
   historyList: FakeElement;
+  historyMessage: FakeElement;
+  recover: FakeElement;
   batchStatus: FakeElement;
   tabs: FakeElement[];
   panes: FakeElement[];
@@ -71,7 +74,10 @@ function setup(): Harness {
   const failureList = make('dmh-download-failure-list');
   const failureMore = make('dmh-download-failures-more');
   const historyList = make('dmh-download-history');
+  const historyMessage = make('dmh-history-message');
+  const recover = make('dmh-recover-downloads');
   const batchStatus = make('dmh-batch-status');
+  for (const id of ['dmh-import-downloads', 'dmh-clear-downloads']) make(id);
   for (const id of ['dmh-edit-directory', 'dmh-directory-summary', 'dmh-download-directory', 'dmh-choose-directory',
     'dmh-browser-directory', 'dmh-directory-hint', 'dmh-directory-status', 'dmh-directory-warning', 'dmh-grant-directory']) make(id);
   const tabs = ['manager', 'history', 'settings'].map(name => {
@@ -117,6 +123,8 @@ function setup(): Harness {
     failureList,
     failureMore,
     historyList,
+    historyMessage,
+    recover,
     batchStatus,
     tabs,
     panes,
@@ -332,7 +340,30 @@ it('renders action buttons using the existing settings button styles', () => {
   expect(html).toContain('class="dmh-blacklist-save" id="dmh-choose-directory"');
   expect(html).toContain('class="dmh-template-reset" id="dmh-browser-directory"');
   expect(html).toContain('class="dmh-template-reset" id="dmh-export-downloads"');
+  expect(html).toContain('class="dmh-template-reset" id="dmh-recover-downloads"');
+  expect(html).toContain('data-i18n="尝试恢复历史记录"');
   expect(html).toContain('class="dmh-template-reset dmh-download-danger" id="dmh-clear-downloads"');
+});
+
+it('recovers legacy history from the menu and reports progress in the history area', async () => {
+  const harness = setup();
+  unsubscribers.push(harness.unsub);
+  await flush();
+  let finish!: (value: { found: number; valid: number; added: number }) => void;
+  const recover = vi.spyOn(downloads, 'recoverLegacyHistory')
+    .mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+
+  harness.opener.fire('click');
+  harness.recover.fire('click');
+  expect(recover).toHaveBeenCalledOnce();
+  expect(harness.historyMessage.textContent).toBe('正在读取旧版下载记录…');
+  expect(harness.recover.disabled).toBe(true);
+
+  finish({ found: 5, valid: 4, added: 2 });
+  await flush();
+  expect(harness.historyMessage.textContent).toBe('已恢复 2 条旧版下载记录，另有 2 条已在当前历史中。');
+  expect(harness.historyMessage.dataset.i18n).toBe('已恢复 2 条旧版下载记录，另有 2 条已在当前历史中。');
+  expect(harness.recover.disabled).toBe(false);
 });
 
 it('updates the toolbar badge and accessible label while the dialog is closed', async () => {

@@ -85,6 +85,56 @@ class MemoryStore implements DownloadHistoryStore {
   }
 }
 
+/** 最小 IndexedDB 替身，只覆盖旧版 downloads 表的只读恢复路径。 */
+function fakeLegacyIndexedDb(
+  records: unknown[],
+  options: { database?: boolean; store?: boolean; failRead?: boolean } = {},
+) {
+  const database = options.database ?? true;
+  const calls: { open: Array<[string, number | undefined]>; closed: number } = { open: [], closed: 0 };
+  const db = {
+    objectStoreNames: { contains: (name: string) => name === 'downloads' && (options.store ?? true) },
+    close: () => { calls.closed += 1; },
+    transaction: (name: string, mode: string) => {
+      expect(name).toBe('downloads');
+      expect(mode).toBe('readonly');
+      return {
+        objectStore: () => ({
+          getAll: () => {
+            const request: { result?: unknown[]; error?: unknown; onsuccess?: () => void; onerror?: () => void } = {};
+            queueMicrotask(() => {
+              if (options.failRead) {
+                request.error = new Error('corrupt');
+                request.onerror?.();
+              } else {
+                request.result = records;
+                request.onsuccess?.();
+              }
+            });
+            return request;
+          },
+        }),
+      };
+    },
+  };
+  const factory = {
+    databases: async () => (database ? [{ name: 'danbooru-masonry', version: 1 }] : []),
+    open: (name: string, version?: number) => {
+      calls.open.push([name, version]);
+      const request: {
+        result?: unknown; onsuccess?: () => void; onerror?: () => void; onupgradeneeded?: () => void;
+      } = {};
+      queueMicrotask(() => {
+        request.result = db;
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+  vi.stubGlobal('indexedDB', factory as unknown as IDBFactory);
+  return calls;
+}
+
 class FakeWritable implements FsaWritableStream {
   chunks: unknown[] = [];
   closed = false;
@@ -1117,6 +1167,63 @@ describe('DownloadManager history persistence', () => {
     expect(manager.persistenceAvailable).toBe(false);
     expect(manager.persistenceError).toContain('IndexedDB');
     expect(manager.directoryRestoreFailed).toBe(false);
+  });
+
+  it('recovers valid missing records from the legacy IndexedDB and leaves current ones intact', async () => {
+    const store = new MemoryStore();
+    store.records = [{ id: '1', filename: 'current.png', url: 'https://x/current.png', downloadedAt: 5, source: '' }];
+    const manager = new DownloadManager({ store, broadcastChannel: null });
+    const calls = fakeLegacyIndexedDb([
+      { id: '1', filename: 'old.png', url: 'https://x/old.png', downloadedAt: 1 },
+      { id: '2', filename: 'recovered.png', url: 'https://x/2.png', downloadedAt: 10, source: 'pixiv', archive: 'pack.zip' },
+      { id: 3, filename: 'numeric.png', url: 'https://x/3.png', downloadedAt: 20 },
+      { id: '4', filename: 'missing-time.png', url: 'https://x/4.png' },
+      null,
+      { id: '5', filename: 'no-url.png', downloadedAt: 30 },
+    ]);
+
+    await expect(manager.recoverLegacyHistory()).resolves.toEqual({ found: 6, valid: 3, added: 2 });
+
+    expect(manager.records.map(record => record.id)).toEqual(['3', '2', '1']);
+    expect(manager.records.find(record => record.id === '1')?.filename).toBe('current.png');
+    expect(manager.records.find(record => record.id === '2')).toMatchObject({
+      filename: 'recovered.png', archive: 'pack.zip', source: 'pixiv',
+    });
+    expect(store.records).toHaveLength(3);
+    expect(manager.persistenceError).toBe('');
+    expect(calls.open).toEqual([['danbooru-masonry', undefined]]);
+    expect(calls.closed).toBe(1);
+  });
+
+  it('returns no legacy records without opening a missing database or store', async () => {
+    const store = new MemoryStore();
+    const manager = new DownloadManager({ store, broadcastChannel: null });
+    let calls = fakeLegacyIndexedDb([], { database: false });
+    await expect(manager.recoverLegacyHistory()).resolves.toEqual({ found: 0, valid: 0, added: 0 });
+    expect(calls.open).toEqual([]);
+
+    calls = fakeLegacyIndexedDb([{ id: '1', filename: '1.png', url: 'https://x/1.png', downloadedAt: 1 }], { store: false });
+    await expect(manager.recoverLegacyHistory()).resolves.toEqual({ found: 0, valid: 0, added: 0 });
+    expect(calls.closed).toBe(1);
+    expect(manager.records).toEqual([]);
+  });
+
+  it('reports legacy read and write failures without changing current history', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    const unavailable = new DownloadManager({ store: new MemoryStore(), broadcastChannel: null });
+    await expect(unavailable.recoverLegacyHistory()).rejects.toThrow('无法读取旧版下载记录');
+
+    fakeLegacyIndexedDb([], { failRead: true });
+    const unreadable = new DownloadManager({ store: new MemoryStore(), broadcastChannel: null });
+    await expect(unreadable.recoverLegacyHistory()).rejects.toThrow('读取旧版下载记录失败：corrupt');
+
+    const store = new MemoryStore();
+    store.failReplace = true;
+    const manager = new DownloadManager({ store, broadcastChannel: null });
+    fakeLegacyIndexedDb([{ id: '1', filename: '1.png', url: 'https://x/1.png', downloadedAt: 1 }]);
+    await expect(manager.recoverLegacyHistory()).rejects.toThrow('恢复的下载历史未能写入');
+    expect(manager.records).toEqual([]);
+    expect(manager.persistenceError).toContain('恢复的下载历史未能写入');
   });
 });
 

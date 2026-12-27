@@ -1,7 +1,7 @@
 import type { Post } from '../adapters/types';
 import { downloadNotice, notifyBatch, notifyFile } from './downloadNotice';
 import { saveShowDownloaded, saveSkipDownloaded, saveBatchZip, type AppState } from '../core/state';
-import { DIRECTORY_RESTORE_ERROR, DirectoryAccessError, downloads } from '../core/downloads';
+import { DIRECTORY_RESTORE_ERROR, DirectoryAccessError, downloads, type HistoryRecoveryResult } from '../core/downloads';
 import { buildDownloadFilename, openPostInViewer, showExternalViewerPost, showSnackbar, updateHistoryNavigation } from '../core/viewer';
 import { HistorySequence } from '../core/historySequence';
 import { createDownloadSelection } from './downloadSelection';
@@ -18,6 +18,15 @@ import { bindDownloadHistory, renderHistoryList } from './downloadHistory';
 import { renderUgoiraSettings } from './ugoiraSettings';
 
 const FAILURE_PAGE_SIZE = 20;
+
+function recoveryMessage({ found, valid, added }: HistoryRecoveryResult): string {
+  if (!found) return '没有找到可恢复的旧版下载记录。';
+  if (!valid) return '旧版下载记录中没有有效的条目。';
+  if (!added) return `旧版的 ${valid} 条下载记录已在当前历史中。`;
+  return valid > added
+    ? `已恢复 ${added} 条旧版下载记录，另有 ${valid - added} 条已在当前历史中。`
+    : `已恢复 ${added} 条旧版下载记录。`;
+}
 
 export function renderDownloadPanel(state?: AppState): string {
   return `<dialog class="dmh-settings-editor dmh-download-manager" id="dmh-download-manager" aria-labelledby="dmh-download-manager-title">
@@ -87,6 +96,7 @@ export function renderDownloadPanel(state?: AppState): string {
             <div id="dmh-history-menu" popover>
               <button class="dmh-template-reset" id="dmh-export-downloads" type="button">${textMarkup('导出记录')}</button>
               <button class="dmh-template-reset" id="dmh-import-downloads" type="button">${textMarkup('导入记录')}</button>
+              <button class="dmh-template-reset" id="dmh-recover-downloads" type="button">${textMarkup('尝试恢复历史记录')}</button>
               <button class="dmh-template-reset dmh-download-danger" id="dmh-clear-downloads" type="button">${textMarkup('清空记录')}</button>
               <input id="dmh-import-download-file" type="file" accept=".json,application/json" hidden>
             </div>
@@ -307,6 +317,7 @@ export function bindDownloadPanel(state: AppState): void {
   let failureCount = -1;
   let archiveFailed = false;
   let failuresDirty = true;
+  let recovering = false;
   let renderedBatchRunning = false;
   let renderedLanguage = getLanguage();
   const failureList = get('dmh-download-failure-list');
@@ -370,7 +381,7 @@ export function bindDownloadPanel(state: AppState): void {
     if (!dialog.open) return;
     if (activeTab === 'manager') tasks?.render();
     renderFailures();
-    const busy = preparingBatch || downloads.batch.running || directory.busy;
+    const busy = preparingBatch || downloads.batch.running || directory.busy || recovering;
     const failedZip = downloads.archiveFailure;
     const failure = get('dmh-archive-failure');
     if (failure) failure.hidden = !failedZip;
@@ -385,7 +396,7 @@ export function bindDownloadPanel(state: AppState): void {
     const stop = get<HTMLButtonElement>('dmh-batch-stop');
     if (stop) stop.disabled = !downloads.batch.running || downloads.batch.stopping ||
       (!!downloads.archive && downloads.getDownloadTask('zip')?.progress.phase === 'saving');
-    for (const id of ['dmh-import-downloads', 'dmh-clear-downloads']) {
+    for (const id of ['dmh-import-downloads', 'dmh-recover-downloads', 'dmh-clear-downloads']) {
       const button = get<HTMLButtonElement>(id);
       if (button) button.disabled = busy;
     }
@@ -735,6 +746,24 @@ export function bindDownloadPanel(state: AppState): void {
     link.download = `danbooru-download-history-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  get('dmh-recover-downloads')?.addEventListener('click', () => {
+    if (recovering) return;
+    recovering = true;
+    render();
+    run(async () => {
+      if (historyMessage) localizeText(historyMessage, '正在读取旧版下载记录…');
+      try {
+        const result = await downloads.recoverLegacyHistory();
+        if (historyMessage) localizeText(historyMessage, recoveryMessage(result));
+      } catch (error) {
+        if (historyMessage) localizeText(historyMessage, '');
+        throw error;
+      } finally {
+        recovering = false;
+        render();
+      }
+    });
   });
   get('dmh-clear-downloads')?.addEventListener('click', () => {
     const prompt = sharedHistoryHost() ? '清空四个站点的下载记录？已保存的文件会保留。' : '清空下载记录？已保存的文件会保留。';

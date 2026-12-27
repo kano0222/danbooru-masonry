@@ -56,6 +56,13 @@ interface HistorySnapshot {
   version: number;
 }
 
+/** 旧版本地记录的恢复结果。`found` 含无效条目，`valid` 为通过校验的条数，`added` 为本次新增条数。 */
+export interface HistoryRecoveryResult {
+  found: number;
+  valid: number;
+  added: number;
+}
+
 /**
  * 历史持久化抽象。四域名使用脚本存储，本地实例使用 IndexedDB；测试注入内存实现，避免新增依赖。
  */
@@ -258,6 +265,18 @@ const META_STORE = 'meta';
 const DIRECTORY_KEY = 'directory';
 const HISTORY_VERSION_KEY = 'historyVersion';
 const IDB_UNAVAILABLE = '当前浏览器无法使用 IndexedDB，下载历史将无法保存。';
+const LEGACY_READ_ERROR = '读取旧版下载记录失败';
+const LEGACY_UNAVAILABLE = '当前浏览器无法使用 IndexedDB，无法读取旧版下载记录。';
+const LEGACY_BLOCKED = '旧版下载记录数据库被其他标签页占用，请关闭其他页面后重试。';
+
+function createHistoryStores(db: IDBDatabase): void {
+  if (!db.objectStoreNames.contains(RECORDS_STORE)) {
+    db.createObjectStore(RECORDS_STORE, { keyPath: 'id' });
+  }
+  if (!db.objectStoreNames.contains(META_STORE)) {
+    db.createObjectStore(META_STORE);
+  }
+}
 
 /** IndexedDB 实现：历史与目录句柄同库不同表，单条事务写入。 */
 class IndexedDbDownloadStore implements DownloadHistoryStore {
@@ -279,15 +298,7 @@ class IndexedDbDownloadStore implements DownloadHistoryStore {
         reject(new Error(`${IDB_UNAVAILABLE}（${errorMessage(error)}）`));
         return;
       }
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(RECORDS_STORE)) {
-          db.createObjectStore(RECORDS_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(META_STORE)) {
-          db.createObjectStore(META_STORE);
-        }
-      };
+      request.onupgradeneeded = () => createHistoryStores(request.result);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () =>
         reject(new Error(`${IDB_UNAVAILABLE}（${errorMessage(request.error)}）`));
@@ -419,6 +430,51 @@ class IndexedDbDownloadStore implements DownloadHistoryStore {
       tx.onerror = () => reject(new Error(errorMessage(tx.error)));
       tx.onabort = () => reject(new Error(errorMessage(tx.error)));
     });
+  }
+}
+
+/**
+ * 只读读取旧版各站 IndexedDB 中遗留的下载记录。启用共享记录后，旧记录仍留在站长本地库中。
+ * 数据库或 downloads 表不存在时返回空数组；不写入、不升级、不删除旧数据。
+ */
+async function readLegacyDownloads(): Promise<unknown[]> {
+  const factory: IDBFactory | undefined =
+    typeof indexedDB !== 'undefined' ? indexedDB : undefined;
+  if (!factory) throw new Error(LEGACY_UNAVAILABLE);
+  let knownDatabase = false;
+  if (typeof factory.databases === 'function') {
+    try {
+      const databases = await factory.databases();
+      if (!databases.some(db => db.name === DB_NAME)) return [];
+      knownDatabase = true;
+    } catch {
+      // 无法枚举数据库时按脚本自身的版本打开，与本地持久化共用同一建表规则。
+    }
+  }
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    let request: IDBOpenDBRequest;
+    try {
+      request = knownDatabase ? factory.open(DB_NAME) : factory.open(DB_NAME, DB_VERSION);
+    } catch (error) {
+      reject(new Error(`${LEGACY_READ_ERROR}：${errorMessage(error)}`));
+      return;
+    }
+    if (!knownDatabase) request.onupgradeneeded = () => createHistoryStores(request.result);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error(`${LEGACY_READ_ERROR}：${errorMessage(request.error)}`));
+    request.onblocked = () => reject(new Error(LEGACY_BLOCKED));
+  });
+  try {
+    if (!db.objectStoreNames.contains(RECORDS_STORE)) return [];
+    return await new Promise<unknown[]>((resolve, reject) => {
+      const tx = db.transaction(RECORDS_STORE, 'readonly');
+      const request = tx.objectStore(RECORDS_STORE).getAll();
+      request.onsuccess = () => resolve(Array.from(request.result as unknown[]));
+      request.onerror = () => reject(new Error(`${LEGACY_READ_ERROR}：${errorMessage(request.error)}`));
+      tx.onabort = () => reject(new Error(`${LEGACY_READ_ERROR}：${errorMessage(tx.error)}`));
+    });
+  } finally {
+    db.close();
   }
 }
 
@@ -976,7 +1032,22 @@ export class DownloadManager {
 
   /** 导入历史；按 id 去重合并，返回新增记录数。格式或写入失败时 reject。 */
   async importHistory(text: string): Promise<number> {
-    const imported = parseHistoryFile(text);
+    return this.mergeHistory(parseHistoryFile(text), '导入的下载历史未能写入');
+  }
+
+  /**
+   * 尝试恢复旧版留在本站 IndexedDB 的下载记录。旧数据只读，当前已有的同 ID 记录保持不变。
+   */
+  async recoverLegacyHistory(): Promise<HistoryRecoveryResult> {
+    await this.ready();
+    const raw = await withTimeout(readLegacyDownloads(), HISTORY_TIMEOUT_MS, '读取旧版下载记录超时，请重试。');
+    const records = normalizeHistory(raw);
+    const added = records.length ? await this.mergeHistory(records, '恢复的下载历史未能写入') : 0;
+    return { found: raw.length, valid: records.length, added };
+  }
+
+  /** 将已校验的记录补入历史并持久化；JSON 导入与旧库恢复共用。 */
+  private async mergeHistory(imported: DownloadRecord[], failurePrefix: string): Promise<number> {
     const known = new Set(this.records.map((record) => record.id));
     const additions: DownloadRecord[] = [];
     for (const record of imported) {
@@ -995,7 +1066,7 @@ export class DownloadManager {
       this.persistenceError = '';
     } catch (error) {
       this.persistenceAvailable = false;
-      this.persistenceError = `导入的下载历史未能写入：${errorMessage(error)}`;
+      this.persistenceError = `${failurePrefix}：${errorMessage(error)}`;
       this.notify();
       throw new Error(this.persistenceError);
     }
