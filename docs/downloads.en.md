@@ -1,0 +1,72 @@
+# Download Guide
+
+[Back to README](../README.en.md#download-manager) · [中文](downloads.md)
+
+Open **Download manager** in the toolbar. Its three tabs are **Download tasks**, **Download history**, and **Download settings**. Use **Download tasks** to check progress, cancel tasks, or retry failures.
+
+![Offline demo of download settings, filename templates, task progress, and history search](images/download-settings-en.png)
+
+## Single and batch downloads
+
+Hover over a thumbnail or focus its controls with the keyboard to download one image. The viewer and thumbnail share progress. Clicking again on the same page won’t start a duplicate transfer.
+
+Choose **Select images** in the toolbar and click images to select them. Files download individually by default. Use ▾ next to the download button for a one-time choice, or change the default in **Download settings → Batch format**.
+
+| Selection action | Shortcut |
+| --- | --- |
+| Select or clear a range | Shift-click |
+| Select all loaded images | Ctrl + A or ⌘ + A |
+| Invert selection | I |
+| Preview | Alt-click or press Enter on a focused checkbox |
+| Exit selection mode | Esc |
+
+A green check means the post is in your history. It stays visible in selection mode. Turn off **Show downloaded badges** in **Download settings** to hide it. Repeat downloads show a notice without asking for confirmation. If a retry fails, the failure icon appears and the earlier record stays intact.
+
+**Skip downloaded images** is off by default and applies only to batches. If every file in an individual-download batch is skipped, the selection stays active and a notice shows the count. No folder permission is requested.
+
+## ZIP archives
+
+Choose **Download as ZIP** to edit the archive name and the **Include downloaded posts** option. Files follow grid order and use your filename templates and animation format. Duplicate names receive numeric suffixes.
+
+| Destination | Limit per ZIP |
+| --- | --- |
+| Browser download folder | Up to 256 MiB |
+| Custom folder | Under 4 GiB and up to 65,534 files |
+
+Split larger selections into batches. For GIF or MP4 conversion during packing, each Ugoira source must be at most 512 MiB. The output must fit the remaining ZIP space. If the userscript manager provides no transfer progress, the size check may have to wait until the file finishes downloading.
+
+- **Cancel** before the final save. Posts enter history only when the archive is saved successfully. A canceled or failed write may leave an empty file in a custom folder.
+- **One file fails** — The other files continue packing. Retry the failed item separately in the failure list.
+- **The archive fails to save** — Choose **Retry ZIP** in **Download tasks**. The script fetches the files again with the original filenames and animation settings and saves to the current destination. Only the latest archive on this page can be retried. Retry before reloading.
+
+## Destination and animations
+
+Choose a folder or restore the browser default in **Download settings**. You can also click **Change** next to the destination in **Download tasks**. The destination is locked during downloads. For a custom folder, the completion notice in the upper right shows its name.
+
+- If the browser blocks the Downloads folder, create a dedicated subfolder. Use the browser default if folder selection is unavailable.
+- Opening settings only checks permission. Click **Grant write access** when prompted. Canceling the picker keeps the previous location. If the browser forgets the folder, confirm it again after reloading.
+- Download Ugoira animations directly as ZIP or WebM, or convert them in the browser to MP4 with adjustable bitrate or GIF with adjustable quality.
+
+## Filename templates
+
+Open **Download settings → Download filename templates**. Select a source field and click a placeholder to insert it at the cursor or replace selected text. For example, `{artist}_{postid}` combines the artist tag and post ID. The extension is added automatically.
+
+| Placeholder | Value |
+| --- | --- |
+| `{original}` | Original filename without the extension |
+| `{artist}` | Danbooru artist tag |
+| `{username}` | Username from the source URL, falling back to the artist tag |
+| `{userid}` | User ID from the source URL |
+| `{id}` | Source work ID, falling back to the Danbooru post ID |
+| `{postid}` | Danbooru post ID |
+
+**Reset** restores one source and **Reset all** restores all defaults. After editing or resetting, click **Save** or press Ctrl / ⌘ + Enter. Canceling or closing discards the draft.
+
+## Download history
+
+**Clearing history affects all four sites and leaves saved files intact.** The same userscript in one browser profile shares records and badges by post ID across Danbooru, Safebooru, Sonohara, and Hijiribe. Switching accounts does not switch histories. Queues belong to the current page and folder permissions are site-specific.
+
+- **Search** by post ID, filename, or ZIP name. The default is 50 records per page. Choose 20 or 100 to change the saved preference. Enter a page number and press Enter to jump. A new search starts on the first page.
+- **Preview** by clicking a post ID. Ctrl / ⌘-click or middle-click to open the post in a new tab. If a post is unavailable, the list shows the reason.
+- **Browse and return** — Use the previous and next buttons, arrow keys, or wheel navigation when enabled to move across pages in search order. Move in the same direction again to skip a deleted post. Press Esc, close the viewer, or go back to return to the list with the last post highlighted.
+- **Refresh** — New records appear immediately at the top of the first page. While scrolling, paging, or previewing, the list keeps its order. Click the update notice, go to the first page, or reopen the manager to see updates.

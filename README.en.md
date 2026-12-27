@@ -13,8 +13,7 @@ Browse Danbooru with multiple image layouts, Chinese tag translations, search hi
 - Choose masonry, grid, or justified layouts. Once the current list exceeds 200 posts, all three layouts automatically use virtual scrolling to render only cards near the viewport.
 - In masonry, images taller than 2:1 show a top-aligned preview capped at twice the card width. Click to view the full image in the viewer.
 - Load posts as you scroll or jump to a page, with adjustable thumbnail sizes.
-- Open sources and download files from thumbnails, with optional post IDs and dimensions.
-- Thumbnails and the viewer share download status on the same page. Clicking again while a post is downloading won’t start a second download.
+- Open sources and [download images](#download-manager) from thumbnails, with optional post IDs and dimensions.
 - Switch to dark mode and filter posts using your signed-in Danbooru account’s blacklist.
 
 ### Tag Search and Translation
@@ -87,54 +86,17 @@ The screenshot shows an example configuration; defaults are listed above.
 
 <img src="docs/images/settings-panel.png" alt="Settings panel with two grouped columns" width="720">
 
-### Batch ZIP Downloads
+### Download Manager
 
-A green check mark on a thumbnail indicates a history entry, including in selection mode. Repeat downloads show a notice without an extra confirmation. In **Download settings**, turn off **Show downloaded badges** or enable **Skip downloaded images**. Skipping applies only to batches and is off by default. If every individual download is skipped, the selection stays intact and a notice shows the count without requesting folder access. A failed repeat download shows a failure icon and preserves the earlier history entry. When using a custom folder, the completion notice shows the folder name.
+Download management is available in [0.8.0 Beta 1](https://github.com/kano0222/danbooru-masonry/releases/tag/beta-0.8.0.1). Disable the stable script before installing the beta to avoid running both at once.
 
-Hover over a thumbnail or focus its controls for single-image actions. In selection mode, click images to select them, use Shift to select a range or Ctrl / ⌘ + A for all loaded images. Use the main button to download individually by default. Set **Download settings → Batch format** to ZIP or use ▾ for a one-time choice. Edit the archive name or choose whether to include previously downloaded posts in the confirmation dialog. Files follow grid order and use your filename templates and ugoira format. Duplicate names receive numeric suffixes.
+- **Single images** — Click the download button on a thumbnail or in the viewer. A green check means the post is in your history. You can download it again.
+- **Multiple images** — Choose **Select images** in the toolbar, then **Download** to save files individually or ▾ → **Download as ZIP**.
+- **Manage downloads** — Open **Download manager** to check progress, retry failed tasks, search history, or change the destination.
 
-Browser downloads are limited to 256 MiB per ZIP. A custom folder supports streaming archives smaller than 4 GiB with up to 65,534 files. Split larger selections into batches. When packing locally converted GIF or MP4 files, each ugoira source is limited to 512 MiB. The converted output must fit the remaining ZIP space. Without transfer progress, the size check may need to wait for the entire file.
+![Download manager demo showing batch options, animation formats, filename templates, task progress, and history search](docs/images/download-settings-en.png)
 
-Cards and the viewer show queued, active and pending-save states. Failed transfers and conversions can be retried individually. Other files continue packing. Cancel the entire task before final saving. Only a successful save adds entries to history. A canceled or failed write may leave an empty file in a custom folder.
-
-If saving the entire archive fails, choose **Retry ZIP** in Download tasks. The script fetches the files again using the original filenames and ugoira settings and saves to the current destination. Retry information is kept only for the latest archive on this page and is lost on reload.
-
-### Download History
-
-The same userscript in one browser profile shares post IDs, filenames, ZIP names and download badges across all four hosts, including Safebooru. History is independent of the signed-in account. Clearing it affects all four hosts and leaves saved files intact. Queues stay on the current page and folder permissions remain site-specific.
-
-Open **Download manager → Download history** to search by post ID, filename, or ZIP name. The default is 50 records per page. Choose 20, 50, or 100 and the script remembers your preference. For multiple pages, use the buttons below the list or enter a page number and press Enter. Changing the search brings you back to the first page.
-
-Click a post ID to preview it. Choose **Back to download history**, close the viewer, press Esc, or use the browser’s Back button to return to your search results and position. If the post cannot be retrieved, the list stays open and shows the reason. Ctrl/⌘-click or middle-click to open the post in a new tab.
-
-Use the previous and next buttons, arrow keys, or wheel navigation (when enabled) to browse across pages in the current search order. The counter shows your position in the results. Closing the viewer takes you to the last post you viewed and briefly highlights it. If a post has been deleted, move in the same direction again to skip it.
-
-New downloads appear immediately at the top of the first page. While you scroll down, browse later pages, or preview a post, the list keeps its order. Click the update notice or **First page** to refresh and return to the first page. Closing and reopening the download manager also applies pending updates. Returning from a preview preserves your browsing order.
-
-### Download Settings
-
-Open **Download manager** from the toolbar and select **Download settings** to choose a folder or restore the browser’s default location. You can also click **Change** next to the destination in **Download tasks**. The destination is locked during individual and batch downloads.
-
-If the browser blocks the Downloads folder, try a dedicated subfolder inside it. Opening settings only checks permission. Click **Grant write access** if prompted. Canceling the picker keeps the previous location. If the browser cannot remember the folder, check the destination after refreshing. You can use the browser download folder when folder selection is unavailable.
-
-Choose the Ugoira format on the same tab. ZIP and WebM download directly. Select MP4 to adjust the bitrate or GIF to adjust the quality.
-
-### Download Filenames
-
-Open **Download filename templates** from **Download manager → Download settings**. Select a source field and click a placeholder to insert it at the cursor or replace selected text. **Reset** restores one source, while **Reset all** restores all defaults. Click **Save** or press Ctrl / ⌘ + Enter to apply changes. Canceling or closing discards the draft.
-
-Download filename templates support the following placeholders:
-
-- `{original}`: original filename without extension
-- `{artist}`: Danbooru artist tag
-- `{username}`: username parsed from the source URL, falling back to the artist tag
-- `{userid}`: user ID parsed from the source URL
-- `{id}`: source work/post ID, falling back to the Danbooru ID
-- `{postid}`: Danbooru ID
-
-Templates use data from Danbooru and source URLs to generate filenames. Click **Save** after editing or restoring defaults.
-
-For example, `{artist}_{postid}` combines the artist tag and Danbooru post ID. The file extension is added automatically.
+[Download guide](docs/downloads.en.md) · [ZIP limits and retries](docs/downloads.en.md#zip-archives) · [Filename templates](docs/downloads.en.md#filename-templates)
 
 ### Blacklist
 
