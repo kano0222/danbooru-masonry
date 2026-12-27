@@ -88,7 +88,7 @@ The screenshot shows an example configuration; defaults are listed above.
 
 ### Download Manager
 
-Download management is available in [0.8.0 Beta 1](https://github.com/kano0222/danbooru-masonry/releases/tag/beta-0.8.0.1). Disable the stable script before installing the beta to avoid running both at once.
+If you installed a separate beta script, export your download history from the beta first. Disable the beta to avoid running both scripts at once, then import your history in the stable version’s download manager.
 
 - **Single images** — Click the download button on a thumbnail or in the viewer. A green check means the post is in your history. You can download it again.
 - **Multiple images** — Choose **Select images** in the toolbar, then **Download** to save files individually or ▾ → **Download as ZIP**.
