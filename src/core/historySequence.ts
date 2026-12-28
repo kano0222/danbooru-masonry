@@ -33,6 +33,10 @@ export class HistorySequence {
     return index;
   }
 
+  adjacent(state: AppState, direction: 1 | -1) {
+    return this.nearby(state, this.nextIndex(direction));
+  }
+
   canMove(direction: 1 | -1) {
     return !!this.records[this.nextIndex(direction)];
   }

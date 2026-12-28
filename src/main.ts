@@ -81,6 +81,7 @@ import {
   onViewerImageDoubleClick,
   onViewerMediaClick,
   onViewerWheel,
+  bindViewerSwipe,
   onZoomPointerDown,
   onZoomPointerEnd,
   onZoomPointerMove,
@@ -625,6 +626,7 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     const target = event.target as HTMLElement;
     if (!target.closest('.dmh-blacklist-composer')) closeBlacklistAutocomplete(state);
   });
+  bindViewerSwipe(state);
   byId('dmh-viewer')?.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
     if (target.id === 'dmh-viewer' || (state.downloadPreview && target.closest('#dmh-history-return'))) {

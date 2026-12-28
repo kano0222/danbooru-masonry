@@ -16,6 +16,11 @@ function getCache(state: AppState): ViewerImageCache {
   return cache;
 }
 
+export function loadedViewerImageUrl(state: AppState, url: string): string {
+  const image = caches.get(state)?.images.get(url);
+  return image?.complete && image.naturalWidth ? url : '';
+}
+
 export function getViewerImage(state: AppState, url: string): HTMLImageElement {
   const cache = getCache(state);
   const existing = cache.images.get(url);

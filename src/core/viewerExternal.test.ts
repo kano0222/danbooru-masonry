@@ -128,6 +128,17 @@ function snackbarText(): string {
 }
 
 describe('opening download history posts in the viewer', () => {
+  it('does not reopen the viewer when the next page arrives after closing', async () => {
+    state.posts = [post('1')];
+    await openPostInViewer(state, '1');
+    state.loadMore = vi.fn(async () => { state.posts.push(post('2')); });
+    const pending = showAdjacentViewerPost(state, 1);
+    closeViewer(state);
+    await pending;
+    expect(state.loadMore).toHaveBeenCalledOnce();
+    expect(state.viewerIndex).toBe(0);
+  });
+
   it('keeps loaded history previews outside masonry navigation', async () => {
     state.posts = [post('1'), post('2')];
     const shown = vi.fn();

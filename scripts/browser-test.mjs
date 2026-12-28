@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
   historyStartup,
+  viewerSwipe,
   ...Object.fromEntries(mirrors.map(host => [host, mirror])),
   sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
   historyReturn, historyBrowse, historyNavigation, historyUpdatesEn,
@@ -29,7 +30,7 @@ assert.equal(source.split(entry).length, 2, '请检查构建产物及脚本启�
 const instrumented = source.replace(entry, `
   initializeLanguage();
   const app = createState(adapter);
-  window.fixture = { app, downloads, appendCards, notifyFile, notifyBatch, mount() {
+  window.fixture = { app, downloads, appendCards, notifyFile, notifyBatch, showViewer, mount() {
     installStyles();
     renderShell(app);
     bindDownloadPanel(app);
@@ -43,7 +44,7 @@ const browser = await chromium.launch(process.env.DMH_CHROME
   ? { executablePath: process.env.DMH_CHROME } : { channel: 'chrome' });
 try {
   for (const name of args.length ? args : Object.keys(cases)) {
-    const context = await browser.newContext({ hasTouch: name === 'touchBadges', locale: 'zh-CN', serviceWorkers: 'block', acceptDownloads: false });
+    const context = await browser.newContext({ hasTouch: ['touchBadges', 'viewerSwipe'].includes(name), locale: 'zh-CN', serviceWorkers: 'block', acceptDownloads: false });
     const page = await context.newPage();
     const errors = [];
     try {
@@ -879,6 +880,100 @@ async function skipSaved({ page, click, el }) {
   await click('confirm-start');
   await page.waitForFunction(() => window.sent);
   assert.deepEqual(await page.evaluate(() => window.sent), ['2']);
+}
+
+async function viewerSwipe({ page, click, el }) {
+  await click('download-manager-close');
+  await page.setViewportSize({ width: 400, height: 720 });
+  await page.evaluate(() => {
+    const { app, showViewer } = window.fixture;
+    app.done = true;
+    app.viewerUseOriginal = false;
+    app.posts.forEach((post, i) => {
+      post.thumbnailUrl = post.viewerUrl = 'data:image/svg+xml,' + encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><rect width="100%" height="100%" fill="rgb(${i * 100},0,0)"/></svg>`);
+    });
+    showViewer(app, 0);
+  });
+  const img = el('viewer-img');
+  await img.waitFor();
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const start = (y = 360) => touch('touchStart', { x: 200, y });
+  const move = (x, y = 360) => touch('touchMove', { x, y });
+  const finish = async index => {
+    await touch('touchEnd');
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(a =>
+      a.effect.target?.id === 'dmh-viewer-img').map(a => a.finished)));
+    await page.waitForFunction(i => window.fixture.app.viewerIndex === i &&
+      !document.querySelector('.dmh-swipe-preview') && !document.querySelector('#dmh-viewer-img').style.translate, index);
+    assert(await el('viewer').isVisible());
+  };
+  await start();
+  await move(340);
+  await finish(0);
+  await start();
+  await move(180, 220);
+  await finish(0);
+  await start();
+  await move(145);
+  await page.waitForTimeout(180);
+  await finish(0);
+  await start();
+  await move(60);
+  const preview = page.locator('.dmh-swipe-preview');
+  await preview.waitFor();
+  assert.equal((await img.boundingBox()).x, -140);
+  assert.equal((await preview.boundingBox()).x, 260);
+  await finish(1);
+  assert.equal(await page.evaluate(() => window.fixture.app.viewerChromeHidden), false);
+  await start();
+  await move(265);
+  await finish(0);
+  await start();
+  await move(60);
+  await touch('touchCancel');
+  assert.equal(await preview.count(), 0);
+  await start();
+  await move(75);
+  await touch('touchStart', { x: 75, y: 360 }, { x: 220, y: 350 });
+  await finish(0);
+  await page.touchscreen.tap(200, 360);
+  assert(await page.evaluate(() => window.fixture.app.viewerChromeHidden));
+  await page.touchscreen.tap(200, 360);
+  await start();
+  await move(60);
+  await touch('touchEnd');
+  await page.keyboard.press('Escape');
+  await el('viewer').waitFor({ state: 'hidden' });
+  await page.waitForTimeout(220);
+  assert(await el('viewer').isHidden());
+  await page.evaluate(() => window.fixture.showViewer(window.fixture.app, 0));
+  await click('zoom-toggle');
+  await start();
+  await move(60);
+  await finish(0);
+  assert(await page.evaluate(() => window.fixture.app.zoomX < 0));
+  await click('zoom-toggle');
+  await page.mouse.move(200, 360);
+  await page.mouse.down();
+  await page.mouse.move(40, 360, { steps: 5 });
+  await page.mouse.up();
+  assert(await img.evaluate(node => node.draggable && !node.style.translate));
+  assert.equal(await page.evaluate(() => window.fixture.app.viewerIndex), 0);
+  await page.evaluate(() => {
+    const { app, showViewer } = window.fixture;
+    app.posts[0].playbackUrl = 'data:video/mp4,';
+    showViewer(app, 0);
+  });
+  const box = await el('viewer-video').boundingBox();
+  const controls = box.y + box.height - 24;
+  await start(controls);
+  await move(50, controls);
+  await finish(0);
+  await start();
+  await move(50);
+  await finish(1);
 }
 
 async function touchBadges({ page, click, el }) {

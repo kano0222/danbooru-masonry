@@ -810,6 +810,8 @@ export function installStyles(): void {
     .dmh-viewer img, .dmh-viewer video { display: block; max-width: 100vw; max-height: 100vh; object-fit: contain; }
     .dmh-viewer img[hidden], .dmh-viewer video[hidden] { display: none; }
     .dmh-viewer video { background: #000; }
+    .dmh-viewer .dmh-swipe-preview { position: absolute; inset: 0; margin: auto; pointer-events: none; }
+    .dmh-viewer.dmh-zoom-mode #dmh-viewer-img { touch-action: none; }
     .img_detail_loading { position: absolute; top: 0; left: 0; z-index: 1; display: flex; justify-content: center; align-items: center; width: 100%; height: 100%; margin: 0; pointer-events: none; }
     .img_detail_loading[hidden] { display: none; }
     #dmh-viewer-progress { position: absolute; top: 50%; left: 50%; z-index: 10; transform: translate(-50%, -50%); }

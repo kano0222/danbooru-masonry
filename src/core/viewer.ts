@@ -18,14 +18,37 @@ import { escapeAttr, escapeHtml } from '../utils/escape';
 import { byId, openInTab } from '../utils/dom';
 import { isHttpUrl } from '../utils/url';
 import { getPostThumbnailUrl } from './postImage';
+import { bindSwipe } from './viewerSwipe';
 import {
   clearViewerImages,
   forgetViewerImage,
   getViewerImage,
+  loadedViewerImageUrl,
   preloadViewerImages,
 } from './viewerPreload';
 
 let viewerPostRequest = 0;
+let cancelSwipe: (() => void) | undefined;
+
+export function bindViewerSwipe(state: AppState): void {
+  const viewer = byId('dmh-viewer');
+  if (!viewer) return;
+  cancelSwipe = bindSwipe(viewer, () => !state.zoomMode, direction => {
+    const sequence = state.downloadPreview?.sequence;
+    let post: Post | undefined;
+    if (sequence) {
+      if (sequence.loading || state.downloadPreview?.closing || !sequence.canMove(direction)) return null;
+      post = sequence.adjacent(state, direction);
+    } else {
+      if (state.viewerPost || state.viewerIndex < 0) return null;
+      post = state.posts[state.viewerIndex + direction];
+      if (!post && (direction < 0 || state.done || state.loading || !state.loadMore)) return null;
+    }
+    if (!post || post.available === false) return '';
+    const cached = !post.playbackUrl && loadedViewerImageUrl(state, getViewerImageUrl(state, post));
+    return cached || getPostThumbnailUrl(post);
+  }, direction => void showAdjacentViewerPost(state, direction));
+}
 
 /** 当前查看器显示的帖子：优先临时外部帖子，否则取瀑布流中的当前索引。 */
 export function getActiveViewerPost(state: AppState): Post | undefined {
@@ -300,7 +323,9 @@ export async function showAdjacentViewerPost(state: AppState, direction: 1 | -1)
   }
   if (direction < 0 || nextIndex < 0 || state.done || state.loading || !state.loadMore) return;
   const previousLength = state.posts.length;
+  const request = viewerPostRequest;
   await state.loadMore();
+  if (request !== viewerPostRequest) return;
   if (state.posts.length > previousLength && nextIndex < state.posts.length) {
     showViewer(state, nextIndex);
   }
@@ -401,6 +426,7 @@ export function toggleZoomMode(state: AppState, event?: Event): void {
 }
 
 export function setZoomMode(state: AppState, enabled: boolean): void {
+  cancelSwipe?.();
   state.zoomMode = enabled;
   state.zoomScale = 1;
   state.zoomX = 0;

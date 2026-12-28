@@ -39,6 +39,8 @@ Popular searches come from Danbooru's [Popular Searches](https://danbooru.donmai
 
 The immersive viewer supports image and video previews, navigation, zooming, favorites, downloads, and adding tags or the uploader from the current post to the blacklist. Favorites and blacklist changes require a Danbooru login.
 
+On a touchscreen, swipe left for the next post or right for the previous one. A short, slow drag snaps back, while a quick flick switches posts. In original size mode, drag to pan the image. On videos, swipe above the playback controls.
+
 Artist, character, and copyright tags are shown by default, with more tags available on expansion.
 
 ![Immersive image viewer](docs/images/media-viewer.png)
