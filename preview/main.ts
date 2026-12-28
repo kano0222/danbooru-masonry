@@ -3,7 +3,7 @@ import { localizeText, localizeAttribute, t } from '../src/ui/i18n';
 import { showSnackbar, showViewer } from '../src/core/viewer';
 import { PreviewAdapter } from './adapter';
 import { createPreviewPosts, popularSearches, PREVIEW_UGOIRA_POST_ID, previewUgoiraMetadata, translations } from './fixtures';
-import { createPreviewFetch } from './requests';
+import { createPreviewFetch, createPreviewXmlHttpRequest } from './requests';
 
 const pageUrl = new URL(location.href);
 pageUrl.search = '';
@@ -29,16 +29,16 @@ Object.assign(globalThis, {
     settings[name] = structuredClone(value);
     try { localStorage.setItem(storageKey, JSON.stringify(settings)); } catch { /* Session only. */ }
   },
-  GM_xmlhttpRequest: (details: { url: string; onload?: (response: { status: number; response: Blob }) => void; onerror?: () => void }) => {
+  GM_xmlhttpRequest: createPreviewXmlHttpRequest(translations, (details) => {
     const url = new URL(details.url, pageUrl);
     if (url.origin !== pageUrl.origin || !posts.some(post => post.fileUrl === url.href)) {
-      details.onerror?.();
+      details.onerror();
       return;
     }
     void nativeFetch(url.href).then(async response => {
-      details.onload?.({ status: response.status, response: await response.blob() });
-    }).catch(() => details.onerror?.());
-  },
+      details.onload({ status: response.status, response: await response.blob() });
+    }).catch(() => details.onerror());
+  }),
   GM_openInTab: (url: string) => window.open(url, '_blank', 'noreferrer'),
   GM_download: (details: Parameters<typeof GM_download>[0]) => {
     if (typeof details === 'string') return;

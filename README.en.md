@@ -4,7 +4,7 @@ Browse Danbooru with multiple image layouts, Chinese tag translations, search hi
 
 [中文说明](https://github.com/kano0222/danbooru-masonry/blob/main/README.md) · [Interactive preview](https://kano0222.github.io/danbooru-masonry/)
 
-![Danbooru Masonry: masonry image list and search toolbar](docs/images/masonry-layout.png)
+![Danbooru Masonry: masonry image list and search toolbar](docs/images/masonry-layout-en.png)
 
 ## Features
 
@@ -26,7 +26,7 @@ After searching for a single tag, click **Tag details** to the left of the searc
 
 Click an empty search field to view history and popular searches. Select an entry to run its complete query from page 1. Pin searches you use often, then drag the handle on the right to reorder them, or focus the handle and use arrow keys. Delete ordinary entries you no longer need.
 
-<img src="docs/images/search-history.png" alt="Search history, pinned queries, and popular searches" width="600">
+<img src="docs/images/search-history-en.png" alt="Search history, pinned queries, and popular searches" width="600">
 
 - Submitting a search, selecting history or popular searches, or searching through viewer tags records the query. Empty searches, Hot and personal favorites shortcuts, page navigation, and refreshes do not add entries.
 - Up to 20 ordinary entries are kept, with recently used queries first. Use the pin to keep an entry at the top without counting toward the limit. Unpin it before deleting it. Deletion is immediate and cannot be undone.
@@ -86,7 +86,7 @@ General options save immediately; blacklist rules and download filename template
 
 The screenshot shows an example configuration; defaults are listed above.
 
-<img src="docs/images/settings-panel.png" alt="Settings panel with two grouped columns" width="720">
+<img src="docs/images/settings-panel-en.png" alt="Settings panel with two grouped columns" width="720">
 
 ### Download Manager
 

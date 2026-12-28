@@ -1,8 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TAG_TRANSLATION_URL } from '../src/data/tagTranslation';
-import { createPreviewFetch } from './requests';
+import { TAG_TRANSLATION_URL, TagTranslationStore } from '../src/data/tagTranslation';
+import { createPreviewFetch, createPreviewXmlHttpRequest } from './requests';
 
 describe('preview API isolation', () => {
+  it('loads the local dictionary with the GM download mock installed', async () => {
+    const download = vi.fn();
+    const request = createPreviewXmlHttpRequest({ sky: '天空' }, download);
+    vi.stubGlobal('GM_xmlhttpRequest', request);
+    try {
+      const store = new TagTranslationStore();
+      expect(await store.load()).toBe(true);
+      expect(store.translate('sky')).toBe('天空');
+      expect(download).not.toHaveBeenCalled();
+      const file = { url: '/image/01.jpg', responseType: 'blob' as const, onload: vi.fn(), onerror: vi.fn() };
+      request(file);
+      expect(download).toHaveBeenCalledExactlyOnceWith(file);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('serves translations and popular searches and saves blacklist changes locally', async () => {
     const saveBlacklist = vi.fn();
     const request = createPreviewFetch({

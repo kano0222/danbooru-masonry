@@ -1,5 +1,29 @@
 import { TAG_TRANSLATION_URL } from '../src/data/tagTranslation';
 
+interface PreviewFileRequest {
+  url: string;
+  responseType: 'blob';
+  onload: (response: { status: number; response: Blob }) => void;
+  onerror: () => void;
+}
+
+// Installing the download mock also makes the translation store prefer GM over fetch.
+export function createPreviewXmlHttpRequest(
+  translations: Record<string, string>,
+  download: (details: PreviewFileRequest) => void,
+) {
+  return (details: Parameters<typeof GM_xmlhttpRequest>[0] | PreviewFileRequest) => {
+    if ('responseType' in details) {
+      if (details.responseType === 'blob') download(details);
+      else details.onerror();
+    } else if (details.method === 'GET' && details.url === TAG_TRANSLATION_URL) {
+      details.onload({ status: 200, responseText: JSON.stringify(translations) });
+    } else {
+      details.onerror();
+    }
+  };
+}
+
 interface PreviewRequests {
   origin: string;
   translations: Record<string, string>;

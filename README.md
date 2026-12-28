@@ -4,7 +4,7 @@
 
 [English](https://github.com/kano0222/danbooru-masonry/blob/main/README.en.md) · [交互预览](https://kano0222.github.io/danbooru-masonry/)
 
-![Danbooru Masonry 主界面：瀑布流图片列表与搜索工具栏](docs/images/masonry-layout.png)
+![Danbooru Masonry 主界面：瀑布流图片列表与搜索工具栏](docs/images/masonry-layout-zh.png)
 
 ## 主要功能
 
@@ -26,7 +26,7 @@
 
 点击空搜索框查看历史和热门搜索，选择词条即可从第 1 页执行完整搜索。常用搜索可以固定，按住固定项右侧的拖动手柄可调整顺序；也可聚焦手柄后使用方向键。其他记录可直接删除。
 
-<img src="docs/images/search-history.png" alt="搜索历史、固定词条与热门搜索" width="600">
+<img src="docs/images/search-history-zh.png" alt="搜索历史、固定词条与热门搜索" width="600">
 
 - 提交搜索、选择历史或热门搜索、通过查看器标签搜索时自动记录。空搜索、热门图片和个人收藏快捷入口、翻页及刷新不新增记录。
 - 普通历史最多保留 20 条，最近使用的排在前面。点击图钉可固定；固定项置顶且不计入上限，取消固定后才能删除。删除立即生效，不提供撤销。
@@ -86,7 +86,7 @@
 
 设置截图为示例配置，默认值以上文为准。
 
-<img src="docs/images/settings-panel.png" alt="双栏分组的设置面板" width="720">
+<img src="docs/images/settings-panel-zh.png" alt="双栏分组的设置面板" width="720">
 
 ### 下载管理
 
