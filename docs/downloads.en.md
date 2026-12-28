@@ -49,7 +49,7 @@ Choose a folder or restore the browser default in **Download settings**. You can
 
 ## Filename templates
 
-Open **Download settings → Download filename templates**. Select a source field and click a placeholder to insert it at the cursor or replace selected text. For example, `{artist}_{postid}` combines the artist tag and post ID. The extension is added automatically.
+Open **Download settings → Download filename templates**. Hover over a source to move the placeholder panel on the right. The bottom of the panel previews the filename as you edit. Hover over a username or post ID placeholder to see its fallback rule. Focus a field to keep that source selected. When space is limited, the panel appears below the selected field. The reset icon appears inside the field only when its value differs from the default. Click a placeholder or its description to insert it at the cursor or replace selected text. For example, `{artist}_{postid}` combines the artist tag and post ID. The extension is added automatically.
 
 | Placeholder | Value |
 | --- | --- |

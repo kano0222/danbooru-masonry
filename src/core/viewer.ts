@@ -212,6 +212,7 @@ function presentViewerPost(state: AppState, post: Post, notifyHistory: boolean):
 
   const downloadButton = byId('dmh-download');
   if (downloadButton) updateDownloadButton(downloadButton, post.id);
+  viewer.classList.remove('dmh-select-tags');
   refreshViewerTags(state);
   const cachedFavoriteState = state.favoriteStateCache.get(post.id);
   if (cachedFavoriteState !== undefined) {
@@ -276,7 +277,7 @@ export function closeViewer(state: AppState): void {
   const video = byId<HTMLVideoElement>('dmh-viewer-video');
   const loading = byId('dmh-viewer-loading');
   if (!viewer || !img || !video || !loading) return;
-  viewer.classList.remove('dmh-open');
+  viewer.classList.remove('dmh-open', 'dmh-select-tags');
   viewer.setAttribute('aria-hidden', 'true');
   clearViewerImages(state);
   setZoomMode(state, false);

@@ -14,6 +14,8 @@ import {
   DEFAULT_DOWNLOAD_FILENAME_TEMPLATES,
   DOWNLOAD_FILENAME_TEMPLATE_OPTIONS,
   saveCardWidth,
+  parseCardActionSize,
+  saveCardActionSize,
   saveDownloadFilenameTemplates,
   saveShowThumbnailButtons,
   saveShowThumbnailInfo,
@@ -261,10 +263,34 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
   byId('dmh-viewer-tags-panel')?.addEventListener('wheel', (event) => event.stopPropagation(), {
     passive: true,
   });
+  const viewer = byId('dmh-viewer');
+  let selectingTag = false;
+  const setTagSelection = (enabled: boolean) => viewer?.classList.toggle('dmh-select-tags', enabled);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Alt' && isViewerOpen()) setTagSelection(true);
+  });
+  document.addEventListener('keyup', event => {
+    if (event.key === 'Alt') setTagSelection(false);
+  });
+  window.addEventListener('blur', () => {
+    selectingTag = false;
+    setTagSelection(false);
+  });
+  viewer?.addEventListener('pointerdown', event => {
+    selectingTag = event.button === 0 && event.altKey && !!(event.target as Element).closest('a[data-viewer-tag]');
+    if (selectingTag) setTagSelection(true);
+  });
+  viewer?.addEventListener('dragstart', event => {
+    if (selectingTag) event.preventDefault();
+  });
   const onViewerTagSearch = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button !== (event.type === 'auxclick' ? 1 : 0)) return;
     const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-viewer-tag]');
     if (!link) return;
+    if (event.button === 0 && (event.altKey || (event.detail > 0 && selectingTag))) {
+      event.preventDefault();
+      return;
+    }
     const query = link.dataset.viewerTag || '';
     searchLibrary.record(query);
     if (!shouldSearchInCurrentTab(event, state.tagClickBehavior)) return;
@@ -308,7 +334,7 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
       refreshAutocompleteLanguage(state);
       if (languageChanged) {
         for (const input of document.querySelectorAll<HTMLInputElement>('[data-download-template]')) {
-          updateDownloadTemplatePreview(input, Boolean(input.validationMessage));
+          updateDownloadTemplateField(input, Boolean(input.validationMessage));
         }
       }
     });
@@ -492,6 +518,12 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     markBlacklistDraftChanged();
   });
 
+  byId<HTMLSelectElement>('dmh-card-action-size')?.addEventListener('change', event => {
+    state.cardActionSize = parseCardActionSize((event.currentTarget as HTMLSelectElement).value);
+    saveCardActionSize(state.cardActionSize);
+    const app = byId('dmh-app');
+    if (app) app.dataset.cardActionSize = state.cardActionSize;
+  });
   byId<HTMLSelectElement>('dmh-card-size')?.addEventListener('change', (event) => {
     setCardSize(state, (event.currentTarget as HTMLSelectElement).value);
   });
@@ -1343,7 +1375,7 @@ function exitMasonry(): void {
   location.assign(url.toString());
 }
 
-function bindTemplateTools(dialog: HTMLDialogElement): void {
+function bindTemplateTools(dialog: HTMLDialogElement): () => void {
   const snapshot = (input: HTMLInputElement) => ({
     value: input.value, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection,
   });
@@ -1362,21 +1394,82 @@ function bindTemplateTools(dialog: HTMLDialogElement): void {
   };
   byId('dmh-download-template-reset')?.addEventListener('click', () => history.clear());
   const tokens = document.querySelectorAll<HTMLButtonElement>('#dmh-template-tokens [data-token]');
+  const panel = byId('dmh-template-tools')!;
+  const content = byId('dmh-template-content')!;
   let target: HTMLInputElement | undefined;
+  let movement: Animation | undefined;
+  let hoverTimer: number | undefined;
+  const cancelHover = () => {
+    window.clearTimeout(hoverTimer);
+    hoverTimer = undefined;
+  };
+  const position = () => {
+    if (!dialog.open || !target) return;
+    if (getComputedStyle(panel).position !== 'absolute') {
+      movement?.cancel();
+      return;
+    }
+    const field = target.getBoundingClientRect();
+    const center = field.top + field.height / 2 - content.getBoundingClientRect().top;
+    panel.classList.toggle('dmh-target-offscreen', center < 0 || center > content.clientHeight);
+    const height = panel.offsetHeight;
+    const top = Math.max(0, Math.min(center - height / 2, content.clientHeight - height));
+    panel.style.top = top + 'px';
+    panel.style.setProperty('--dmh-arrow-y', Math.max(14, Math.min(center - top, height - 14)) + 'px');
+  };
+  content.addEventListener('scroll', position);
+  panel.addEventListener('pointerenter', cancelHover);
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(position);
+    observer.observe(content);
+    observer.observe(panel);
+    observer.observe(content.firstElementChild!);
+  }
   const select = (input?: HTMLInputElement) => {
+    cancelHover();
     if (target === input) return;
+    const previousTop = target && panel.getBoundingClientRect().top;
+    movement?.cancel();
     target = input;
+    // Keep the tools next in tab order and inline on narrow screens.
+    if (input?.parentElement) {
+      const before = input.getBoundingClientRect().top;
+      input.parentElement.append(panel);
+      renderTemplatePreview(input);
+      if (getComputedStyle(panel).position === 'absolute') {
+        position();
+        if (previousTop !== undefined && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          const dy = previousTop - panel.getBoundingClientRect().top;
+          movement = panel.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 120, easing: 'ease-out' });
+        }
+      } else {
+        content.scrollTop += input.getBoundingClientRect().top - before;
+        input.scrollIntoView({ block: 'nearest' });
+      }
+    }
     const source = DOWNLOAD_FILENAME_TEMPLATE_OPTIONS.find(option => option.key === input?.dataset.downloadTemplate);
     setText('dmh-template-target', source ? `插入到 ${t(source.label)} 模板` : '先选择模板，再点击占位符插入。');
     tokens.forEach(button => { button.disabled = !input; });
   };
   const changed = (input: HTMLInputElement) => {
-    updateDownloadTemplatePreview(input);
+    updateDownloadTemplateField(input);
     setText('dmh-download-template-status', '尚未保存');
   };
   for (const { key, template } of DOWNLOAD_FILENAME_TEMPLATE_OPTIONS) {
     const input = byId<HTMLInputElement>('dmh-download-template-' + key);
     if (!input) continue;
+    const row = input.parentElement;
+    // Opening or scrolling the dialog can move a row under a stationary pointer.
+    row?.addEventListener('pointermove', event => {
+      if (hoverTimer !== undefined || event.pointerType !== 'mouse' || event.buttons || target === input ||
+          document.activeElement === target || panel.contains(document.activeElement) ||
+          getComputedStyle(panel).position !== 'absolute') return;
+      hoverTimer = window.setTimeout(() => {
+        cancelHover();
+        if (!panel.contains(document.activeElement) && row.matches(':hover')) select(input);
+      }, 150);
+    });
+    row?.addEventListener('pointerleave', cancelHover);
     input.addEventListener('focus', () => select(input));
     input.addEventListener('input', () => changed(input));
     input.addEventListener('keydown', event => {
@@ -1402,6 +1495,7 @@ function bindTemplateTools(dialog: HTMLDialogElement): void {
       input.selectionEnd ?? input.value.length, 'end'));
   }));
   dialog.addEventListener('close', () => { history.clear(); select(); });
+  return () => select(byId<HTMLInputElement>('dmh-download-template-' + DOWNLOAD_FILENAME_TEMPLATE_OPTIONS[0].key) ?? undefined);
 }
 
 function resetDownloadFilenameTemplates(): void {
@@ -1409,11 +1503,21 @@ function resetDownloadFilenameTemplates(): void {
   setText('dmh-download-template-status', '草稿已恢复默认，保存后生效');
 }
 
-function updateDownloadTemplatePreview(input: HTMLInputElement, validate = false): string {
+function renderTemplatePreview(input: HTMLInputElement): void {
+  const preview = byId('dmh-download-preview');
+  if (!preview) return;
+  preview.textContent = input.validationMessage || previewDownloadFilenameTemplate(input.value.trim());
+  preview.scrollTop = 0;
+}
+
+function updateDownloadTemplateField(input: HTMLInputElement, validate = false): string {
+  const key = input.dataset.downloadTemplate as keyof DownloadFilenameTemplates;
+  const reset = byId('dmh-reset-' + key);
+  if (reset) reset.hidden = input.value === DEFAULT_DOWNLOAD_FILENAME_TEMPLATES[key];
   const error = validate ? validateDownloadFilenameTemplate(input.value.trim()) : '';
   input.setCustomValidity(t(error));
-  setText('dmh-download-preview-' + input.dataset.downloadTemplate,
-    error || '示例:' + previewDownloadFilenameTemplate(input.value.trim()));
+  // Filling or validating every field must not replace the active source's preview.
+  if (input.parentElement?.contains(byId('dmh-template-tools'))) renderTemplatePreview(input);
   return error;
 }
 
@@ -1422,7 +1526,7 @@ function fillDownloadTemplateDraft(templates: DownloadFilenameTemplates): void {
     const input = byId<HTMLInputElement>('dmh-download-template-' + option.key);
     if (!input) continue;
     input.value = templates[option.key];
-    updateDownloadTemplatePreview(input);
+    updateDownloadTemplateField(input);
   }
 }
 
@@ -1432,7 +1536,7 @@ function saveDownloadTemplateDraft(state: AppState): void {
   for (const option of DOWNLOAD_FILENAME_TEMPLATE_OPTIONS) {
     const input = byId<HTMLInputElement>('dmh-download-template-' + option.key);
     if (!input) return;
-    const error = updateDownloadTemplatePreview(input, true);
+    const error = updateDownloadTemplateField(input, true);
     if (error) firstInvalid ||= input;
     draft[option.key] = input.value.trim();
   }
@@ -1464,6 +1568,7 @@ function bindSettingsEditors(state: AppState): void {
     });
     dialog.addEventListener('pointercancel', () => { pressedOnBackdrop = false; });
     let opener = button;
+    const openTools = name === 'download' ? bindTemplateTools(dialog) : undefined;
     const openEditor = async (trigger: HTMLButtonElement) => {
       pressedOnBackdrop = false;
       if (!dialog.open) {
@@ -1485,12 +1590,10 @@ function bindSettingsEditors(state: AppState): void {
           if (content) content.scrollTop = 0;
         }
         dialog.showModal();
+        openTools?.();
       }
     };
     button.addEventListener('click', () => openEditor(button));
-    if (name === 'download') {
-      bindTemplateTools(dialog);
-    }
     const closeEditor = () => {
       if (name === 'blacklist' && state.blacklistSaving) return;
       dialog.close();

@@ -55,7 +55,8 @@ describe('theme settings', () => {
       expect(panel).toContain(`id="dmh-settings-${group}-title"`);
     }
     expect(panel.match(/type="checkbox"/g)).toHaveLength(8);
-    expect(panel.match(/<select /g)).toHaveLength(5);
+    expect(panel.match(/<select /g)).toHaveLength(6);
+    expect(panel).toContain('id="dmh-card-action-size"');
     expect(panel).not.toContain('dmh-ugoira-format');
     const downloadStart = html.indexOf('id="dmh-download-manager"');
     const downloadPanel = html.slice(downloadStart, html.indexOf('</dialog>', downloadStart));

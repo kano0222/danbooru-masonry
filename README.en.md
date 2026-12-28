@@ -41,7 +41,7 @@ The immersive viewer supports image and video previews, navigation, zooming, fav
 
 On a touchscreen, swipe left for the next post or right for the previous one. A short, slow drag snaps back, while a quick flick switches posts. In original size mode, drag to pan the image. On videos, swipe above the playback controls.
 
-Artist, character, and copyright tags are shown by default, with more tags available on expansion.
+Artist, character, and copyright tags are shown by default, with more tags available on expansion. Hold Alt (Option on Mac) and drag to select tag text or a translation. Release the key and press Ctrl+C or ⌘+C to copy.
 
 ![Immersive image viewer](docs/images/media-viewer.png)
 
@@ -71,6 +71,7 @@ General options save immediately; blacklist rules and download filename template
   - Automatically enter masonry mode (enabled by default)
   - Image list layout: masonry (default), grid, or justified. Saved virtual masonry preferences now use masonry.
   - Thumbnail size: small / medium / large (default: large)
+  - Card button size: source and download buttons match the card by default. Choose a fixed size from extra small to extra large to adjust them independently.
   - Show NSFW (enabled by default)
   - Show thumbnail actions (enabled by default, independent of downloaded badges)
   - Show thumbnail information (disabled by default)

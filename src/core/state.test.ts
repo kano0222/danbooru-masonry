@@ -10,6 +10,7 @@ import {
   parseThemeMode,
   parseViewerPreloadCount,
   saveAutoEnterMasonry,
+  saveCardActionSize,
   saveShowScrollbar,
   saveHidePopularSearches,
   saveThemeMode,
@@ -20,6 +21,16 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('keeps the button size independent of card width and falls back to auto', () => {
+  const values = new Map<string, unknown>([['danbooru-masonry.cardActionSize', 'invalid']]);
+  stubSettings(values);
+  vi.stubGlobal('GM_setValue', (key: string, value: unknown) => values.set(key, value));
+  expect(createState({} as BooruAdapter).cardActionSize).toBe('auto');
+  saveCardActionSize('huge');
+  values.set('danbooru-masonry.cardSize', 'small');
+  expect(createState({} as BooruAdapter).cardActionSize).toBe('huge');
 });
 
 it('restores a supported download history page size and defaults invalid values to 50', () => {

@@ -1,7 +1,7 @@
 import { getLanguage, localizeText, t, attributeMarkup, textMarkup } from './i18n';
 import { icons } from './icons';
 import { escapeAttr, escapeHtml } from '../utils/escape';
-import { DOWNLOAD_FILENAME_TEMPLATE_OPTIONS, type AppState } from '../core/state';
+import { CARD_ACTION_SIZES, DOWNLOAD_FILENAME_TEMPLATE_OPTIONS, type AppState } from '../core/state';
 import { CARD_SIZE_OPTIONS, LAYOUT_OPTIONS } from '../core/masonry';
 import { getFavoriteSearchTag } from '../core/search';
 import { getThemeToggleIcon, getThemeToggleLabel } from './theme';
@@ -10,14 +10,14 @@ import { renderViewerLayoutSettings } from './viewerLayout';
 
 import { getBlacklistRuleSources } from '../core/blacklist';
 
-const templateTokens = {
-  original: '原文件名，不含后缀',
-  artist: 'Danbooru 作者标签',
-  username: '来源 URL 可解析到的用户名，缺失时回退到作者标签',
-  userid: '来源 URL 可解析到的用户 ID',
-  id: '来源作品 ID，缺失时回退到 Danbooru ID',
-  postid: 'Danbooru ID',
-};
+const templateTokens = [
+  { key: 'original', label: '原文件名（不含后缀）' },
+  { key: 'artist', label: 'Danbooru 作者标签' },
+  { key: 'username', label: '来源用户名', help: '来源 URL 可解析到的用户名，缺失时回退到作者标签' },
+  { key: 'userid', label: '来源用户 ID', help: '来源 URL 可解析到的用户 ID' },
+  { key: 'id', label: '来源作品 ID', help: '来源作品 ID，缺失时回退到 Danbooru ID' },
+  { key: 'postid', label: 'Danbooru 投稿 ID' },
+];
 
 export function renderBlacklistRuleRows(text: string): string {
   const rules = getBlacklistRuleSources(text);
@@ -55,16 +55,13 @@ export function renderShell(state: AppState): void {
   const downloadFilenameTemplateInputs = DOWNLOAD_FILENAME_TEMPLATE_OPTIONS.map(
     (option) => `
               <div class="dmh-download-template-row">
-                <span class="dmh-download-template-heading">
-                  <label for="dmh-download-template-${option.key}" id="dmh-source-${option.key}" class="dmh-download-template-label" data-i18n="${option.label}">${t(option.label)}</label>
-                  <button class="dmh-reset-source" id="dmh-reset-${option.key}" type="button" aria-describedby="dmh-source-${option.key}">${textMarkup('重置')}</button>
-                </span>
-                <input class="dmh-download-template-input" id="dmh-download-template-${option.key}" type="text" spellcheck="false" autocomplete="off" data-download-template="${option.key}" value="${escapeAttr(state.downloadFilenameTemplates[option.key])}" aria-describedby="dmh-download-preview-${option.key}">
-                <span class="dmh-setting-help dmh-download-preview" id="dmh-download-preview-${option.key}"></span>
+                <label for="dmh-download-template-${option.key}" id="dmh-source-${option.key}" class="dmh-download-template-label" data-i18n="${option.label}">${t(option.label)}</label>
+                <input class="dmh-download-template-input" id="dmh-download-template-${option.key}" type="text" spellcheck="false" autocomplete="off" data-download-template="${option.key}" value="${escapeAttr(state.downloadFilenameTemplates[option.key])}">
+                <button class="dmh-reset-source" hidden id="dmh-reset-${option.key}" type="button" ${attributeMarkup('aria-label', '重置')} ${attributeMarkup('title', '重置')} aria-describedby="dmh-source-${option.key}">${icons.reset}</button>
               </div>`,
   ).join('');
   document.body.innerHTML = `
-    <div id="dmh-app" lang="${getLanguage()}" data-card-size="${cardSize}" data-show-thumbnail-buttons="${state.showThumbnailButtons}" data-show-downloaded="${state.showDownloaded}" data-show-thumbnail-info="${state.showThumbnailInfo}">
+    <div id="dmh-app" lang="${getLanguage()}" data-card-size="${cardSize}" data-card-action-size="${state.cardActionSize}" data-show-thumbnail-buttons="${state.showThumbnailButtons}" data-show-downloaded="${state.showDownloaded}" data-show-thumbnail-info="${state.showThumbnailInfo}">
       <header class="dmh-topbar" id="dmh-topbar">
         <div class="dmh-toolbar-content">
           <div class="dmh-brand">
@@ -162,6 +159,14 @@ ${LAYOUT_OPTIONS.map((option) => `<option data-i18n="${option.label}" value="${o
                 <span class="dmh-setting-copy"><span class="dmh-setting-label" data-i18n="缩略图大小">${t("缩略图大小")}</span><span class="dmh-setting-help" data-i18n="调整卡片宽度，等高排列时调整行高">${t("调整卡片宽度，等高排列时调整行高")}</span></span>
                 <select class="dmh-setting-select" id="dmh-card-size">
 ${cardSizeOptions}
+                </select>
+              </label>
+              <label class="dmh-setting-row" for="dmh-card-action-size">
+                <span class="dmh-setting-copy"><span class="dmh-setting-label">${textMarkup('卡片按钮大小')}</span>
+                  <span class="dmh-setting-help">${textMarkup('调整来源和下载按钮的大小')}</span></span>
+                <select class="dmh-setting-select" id="dmh-card-action-size">
+                  ${Object.entries(CARD_ACTION_SIZES).map(([key, label]) =>
+                    `<option data-i18n="${label}" value="${key}"${key === state.cardActionSize ? ' selected' : ''}>${t(label)}</option>`).join('')}
                 </select>
               </label>
             </section>
@@ -307,21 +312,21 @@ ${cardSizeOptions}
           <h2 id="dmh-download-editor-title" data-i18n="下载文件名模板">${t("下载文件名模板")}</h2>
           <button class="dmh-settings-close" id="dmh-download-editor-close" type="button" ${attributeMarkup("aria-label", "关闭下载文件名模板")} autofocus>${icons.close}</button>
         </div>
-        <div class="dmh-template-tools">
-          <div class="dmh-setting-help" id="dmh-template-target">${textMarkup('先选择模板，再点击占位符插入。')}</div>
-          <div class="dmh-template-tokens" id="dmh-template-tokens">
-            ${Object.entries(templateTokens).map(([key, help]) => `<button type="button" data-token="${key}" ${attributeMarkup('title', help)} disabled>{${key}}</button>`).join('')}
+        <div class="dmh-template-workspace">
+          <div class="dmh-settings-editor-content" id="dmh-template-content">
+            <div class="dmh-download-template-list">${downloadFilenameTemplateInputs}</div>
+          </div>
+          <div class="dmh-template-tools" id="dmh-template-tools" role="group" aria-labelledby="dmh-template-target">
+            <div id="dmh-template-target" hidden></div>
+            <div class="dmh-template-tokens" id="dmh-template-tokens">
+              ${templateTokens.map(({ key, label, help }) =>
+                `<button type="button" data-token="${key}" ${help ? attributeMarkup('title', help) : ''} disabled><code>{${key}}</code>${textMarkup(label)}</button>`).join('')}
+            </div>
+            <div class="dmh-download-preview" id="dmh-download-preview" role="status" ${attributeMarkup('aria-label', '预览')}></div>
           </div>
         </div>
-        <div class="dmh-settings-editor-content" id="dmh-template-content">
-          <details class="dmh-template-help" id="dmh-template-help">
-            <summary>${textMarkup('占位符说明')}</summary>
-            ${Object.entries(templateTokens).map(([key, help]) => `<div><code>{${key}}</code> ${textMarkup(help)}</div>`).join('')}
-            <div>${textMarkup('文件后缀会自动添加。')} ${textMarkup('关闭窗口或取消会放弃未保存修改。')}</div>
-          </details>
-          <div class="dmh-download-template-list">${downloadFilenameTemplateInputs}</div>
-        </div>
         <div class="dmh-download-template-actions">
+          <div class="dmh-setting-help">${textMarkup('文件后缀会自动添加。')}</div>
           <span class="dmh-download-template-status" id="dmh-download-template-status" role="status" aria-live="polite"></span>
           <div class="dmh-download-template-buttons">
             <button class="dmh-template-reset" id="dmh-download-template-reset" type="button">${textMarkup('全部重置')}</button>

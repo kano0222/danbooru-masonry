@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
   historyStartup,
-  viewerSwipe,
+  viewerSwipe, tagSelection, templatesEn: templates,
   ...Object.fromEntries(mirrors.map(host => [host, mirror])),
   sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
   historyReturn, historyBrowse, historyNavigation, historyUpdatesEn,
@@ -603,19 +603,111 @@ async function templates({ page, click, el }) {
   await click('download-settings-templates');
   const input = el('download-template-pixiv');
   const original = await input.inputValue();
+  const tools = el('template-tools');
+  await page.waitForTimeout(200);
+  assert.match(await el('template-target').textContent(), /Pixiv/);
+  const fanbox = el('download-template-fanbox');
+  assert.equal(await tools.locator('button').count(), 6);
+  const editor = el('download-editor');
+  const preview = el('download-preview');
+  assert.equal(await tools.locator('.dmh-download-preview').count(), 1);
+  const initialPreview = await preview.textContent();
+  assert.match(initialPreview, /^pixiv.*\.png$/);
+  const checkResetLayout = async key => {
+    const field = await el('download-template-' + key).boundingBox();
+    const reset = await el('reset-' + key).boundingBox();
+    const save = await el('download-save').boundingBox();
+    assert(Math.abs(field.x + field.width - save.x - save.width) < 1);
+    const inset = field.x + field.width - reset.x;
+    assert(inset >= reset.width && inset <= 34);
+    assert(reset.y >= field.y && reset.y + reset.height <= field.y + field.height);
+    assert(await el('download-template-' + key).evaluate((e, inset) =>
+      parseFloat(getComputedStyle(e).paddingRight) >= inset, inset));
+    assert(await el('reset-' + key).getAttribute('aria-label'));
+    assert(await preview.evaluate(e => e.scrollWidth <= e.clientWidth));
+  };
+  const field = await input.boundingBox();
+  const dialog = await editor.boundingBox();
+  const bubble = await tools.boundingBox();
+  assert(dialog.width <= 640 && bubble.x > dialog.x + dialog.width);
+  assert(bubble.x + bubble.width <= page.viewportSize().width);
+  assert(await el('download-editor-title').isVisible());
+  assert(await el('download-editor-close').isVisible());
+  assert(await el('template-target').isHidden());
+  assert(await el('reset-pixiv').isHidden());
+  assert(await el('download-save').isEnabled());
+  assert(await tools.locator('[data-token=username]').getAttribute('title'));
+  assert(await tools.locator('[data-token=id]').getAttribute('title'));
+  await fanbox.hover();
+  await page.waitForFunction(() => document.getElementById('dmh-template-target').textContent.includes('Fanbox'));
+  assert.match(await preview.textContent(), /^fanbox.*\.png$/);
   await input.fill('helloWORLD');
+  assert.equal(await preview.textContent(), 'helloWORLD.png');
+  assert(await el('reset-pixiv').isVisible());
+  assert.deepEqual(await input.boundingBox(), field);
+  await checkResetLayout('pixiv');
+  await fanbox.hover();
+  await page.waitForTimeout(200);
+  assert.match(await el('template-target').textContent(), /Pixiv/);
   await input.evaluate(e => e.setSelectionRange(5, 10));
   await page.locator('[data-token=id]').click();
   assert.equal(await input.inputValue(), 'hello{id}');
+  assert.equal(await preview.textContent(), 'hello12345.png');
   await input.press('Control+z');
   assert.equal(await input.inputValue(), 'helloWORLD');
   assert.deepEqual(await input.evaluate(e => [e.selectionStart, e.selectionEnd]), [5, 10]);
-  await click('reset-pixiv');
+  await input.press('Tab');
+  assert(await el('reset-pixiv').evaluate(e => e === document.activeElement));
+  await page.keyboard.press('Enter');
+  assert.equal(await preview.textContent(), initialPreview);
+  assert(await el('reset-pixiv').isHidden());
+  assert.equal(await input.inputValue(), original);
   await input.press('Control+z');
+  assert(await el('reset-pixiv').isVisible());
   assert.equal(await input.inputValue(), 'helloWORLD');
+  assert.equal(await preview.textContent(), 'helloWORLD.png');
+  await input.fill('');
+  await fanbox.focus();
+  await click('download-save');
+  assert(await input.evaluate(e => document.activeElement === e && !e.validity.valid));
+  assert.equal(await preview.textContent(), await input.evaluate(e => e.validationMessage));
   await click('download-cancel');
   await click('download-settings-templates');
   assert.equal(await input.inputValue(), original);
+  await page.setViewportSize({ width: 940, height: 400 });
+  const last = el('download-template-danbooru');
+  await last.focus();
+  await page.waitForFunction(() => {
+    const panel = document.getElementById('dmh-template-tools');
+    const rect = panel.getBoundingClientRect();
+    const field = panel.parentElement.querySelector('input').getBoundingClientRect();
+    const arrow = parseFloat(getComputedStyle(panel, '::before').top);
+    return rect.right <= innerWidth && rect.bottom <= innerHeight &&
+      Math.abs(rect.top + arrow - field.top - field.height / 2) < 3;
+  });
+  await last.press('Tab');
+  assert(await tools.evaluate(p => p.contains(document.activeElement)));
+  await page.setViewportSize({ width: 360, height: 600 });
+  await fanbox.fill('long_filename_'.repeat(10));
+  await checkResetLayout('fanbox');
+  assert.match(await preview.textContent(), /^long_filename_.*\.png$/);
+  await fanbox.fill('demo');
+  assert(await tools.evaluate(p => p.offsetWidth <= p.parentElement.clientWidth &&
+    p.getBoundingClientRect().top >= p.parentElement.querySelector('input').getBoundingClientRect().bottom));
+  await tools.locator('[data-token=artist]').click();
+  assert.equal(await fanbox.inputValue(), 'demo{artist}');
+  await fanbox.press('Control+Enter');
+  await el('download-editor').waitFor({ state: 'hidden' });
+  await click('download-settings-templates');
+  assert.equal(await fanbox.inputValue(), 'demo{artist}');
+  assert(await el('reset-fanbox').isVisible());
+  await fanbox.focus();
+  await click('download-template-reset');
+  assert.match(await preview.textContent(), /^fanbox.*\.png$/);
+  assert(await el('reset-fanbox').isHidden());
+  await click('download-editor-close');
+  await click('download-settings-templates');
+  assert.equal(await fanbox.inputValue(), 'demo{artist}');
 }
 
 async function directory({ page, click, el }) {
@@ -882,6 +974,41 @@ async function skipSaved({ page, click, el }) {
   assert.deepEqual(await page.evaluate(() => window.sent), ['2']);
 }
 
+async function tagSelection({ page, click, el }) {
+  await click('download-manager-close');
+  await page.evaluate(() => {
+    const { app, showViewer } = window.fixture;
+    app.done = true;
+    app.viewerUseOriginal = false;
+    app.viewerTagsOpen = true;
+    app.posts[0].tagGroups.general = ['blue_eyes', 'long_hair'];
+    app.posts[0].tagGroups.artist = ['example_artist'];
+    app.translations.translate = () => '译文';
+    showViewer(app, 0);
+  });
+  for (const [tag, text] of [['blue_eyes', 'blue_eyes'], ['blue_eyes', '译文'], ['example_artist', 'example_artist']]) {
+    const link = page.locator('[data-viewer-tag="' + tag + '"]');
+    await link.waitFor();
+    await page.keyboard.down('Alt');
+    const box = await link.evaluate((a, name) => {
+      const range = document.createRange();
+      const start = a.textContent.indexOf(name);
+      range.setStart(a.firstChild, start);
+      range.setEnd(a.firstChild, start + name.length);
+      const { left, right, top, height } = range.getBoundingClientRect();
+      return [left, right, top + height / 2];
+    }, text);
+    await page.mouse.move(box[0] + 1, box[2]);
+    await page.mouse.down();
+    await page.mouse.move(box[1] - 1, box[2], { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    assert.equal(await page.evaluate(() => getSelection().toString()), text);
+    assert(await el('viewer').isVisible());
+    assert.equal(page.context().pages().length, 1);
+  }
+}
+
 async function viewerSwipe({ page, click, el }) {
   await click('download-manager-close');
   await page.setViewportSize({ width: 400, height: 720 });
@@ -992,6 +1119,17 @@ async function touchBadges({ page, click, el }) {
   assert(await badge.isVisible());
   assert(await source.isVisible());
   await click('settings-toggle');
+  const size = el('card-action-size');
+  assert.equal(await size.inputValue(), 'auto');
+  for (const [value, width, icon] of [
+    ['tiny', 26, 20], ['small', 30, 24], ['medium', 35, 26],
+    ['big', 40, 30], ['huge', 48, 36], ['auto', 40, 30],
+  ]) {
+    await size.selectOption(value);
+    assert.equal(await source.evaluate(b => b.offsetWidth), width);
+    assert.equal(await badge.evaluate(b => b.getBoundingClientRect().width), icon);
+    assert.equal(await page.evaluate(() => window.GM_getValue('danbooru-masonry.cardActionSize')), value);
+  }
   await el('show-thumbnail-buttons').evaluate(b => b.click());
   assert(await badge.isVisible());
   assert.equal(await source.isVisible(), false);

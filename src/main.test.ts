@@ -498,6 +498,7 @@ describe('masonry launch and tag search', () => {
     renderedState().tagClickBehavior = 'masonry-current-tab';
     clickTag('ignored', { button: 2 }, 'auxclick');
     clickTag('ignored', { defaultPrevented: true });
+    expect(clickTag('ignored', { altKey: true }).preventDefault).toHaveBeenCalledOnce();
     const event = { type: 'click', button: 0, target: { id: '', closest: () => null }, preventDefault: vi.fn() };
     nodes.get('dmh-viewer')!.handlers.get('click')!.forEach(handler => handler(event));
     expect(save).not.toHaveBeenCalled();

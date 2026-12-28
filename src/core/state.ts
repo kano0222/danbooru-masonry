@@ -7,6 +7,20 @@ import type { BlacklistConfig } from './blacklist';
 import { parseViewerLayout, type ViewerLayout } from './viewerLayout';
 import { parseUgoiraConvertSettings, type UgoiraConvertSettings } from './ugoira';
 
+const CARD_ACTION_SIZE_KEY = 'danbooru-masonry.cardActionSize';
+export const CARD_ACTION_SIZES = {
+  auto: '跟随卡片', tiny: '特小', small: '小', medium: '中', big: '大', huge: '特大',
+} as const;
+type CardActionSize = keyof typeof CARD_ACTION_SIZES;
+
+export function parseCardActionSize(value: unknown): CardActionSize {
+  return typeof value === 'string' && Object.hasOwn(CARD_ACTION_SIZES, value) ? value as CardActionSize : 'auto';
+}
+
+export function saveCardActionSize(value: CardActionSize): void {
+  saveSetting(CARD_ACTION_SIZE_KEY, value);
+}
+
 const CARD_SIZE_STORAGE_KEY = 'danbooru-masonry.cardSize';
 const LIST_LAYOUT_STORAGE_KEY = 'danbooru-masonry.listLayout';
 
@@ -162,6 +176,7 @@ export interface AppState {
   viewerUseOriginal: boolean;
   viewerPreloadCount: number;
   showThumbnailInfo: boolean;
+  cardActionSize: CardActionSize;
   showThumbnailButtons: boolean;
   skipDownloaded: boolean;
   showDownloaded: boolean;
@@ -252,6 +267,7 @@ export function createState(adapter: BooruAdapter): AppState {
     viewerUseOriginal: getInitialViewerUseOriginal(),
     viewerPreloadCount: parseViewerPreloadCount(getStoredSetting(VIEWER_PRELOAD_COUNT_STORAGE_KEY)),
     showThumbnailInfo: getInitialBooleanSetting(SHOW_THUMBNAIL_INFO_STORAGE_KEY, false),
+    cardActionSize: parseCardActionSize(getStoredSetting(CARD_ACTION_SIZE_KEY)),
     showThumbnailButtons: getInitialBooleanSetting(SHOW_THUMBNAIL_BUTTONS_STORAGE_KEY, true),
     skipDownloaded: getInitialBooleanSetting(SKIP_DOWNLOADED_KEY, false),
     showDownloaded: getInitialBooleanSetting(SHOW_DOWNLOADED_KEY, true),
