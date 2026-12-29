@@ -752,7 +752,9 @@ export function bindDownloadPanel(state: AppState): void {
     updateToolbar?.();
     // 卡片和查看器的状态同步不依赖管理弹窗，也不等待下一帧。
     if (change && 'archiveButtons' in change) refreshDownloadButtons();
-    else if (change && !('queue' in change)) {
+    else if (change && 'queue' in change) {
+      refreshDownloadButtons('postId' in change ? change.postId : undefined);
+    } else if (change) {
       const id = 'postId' in change ? change.postId : undefined;
       if (id === 'zip') {
         if (downloads.archive?.current) refreshDownloadButtons(downloads.archive.current);

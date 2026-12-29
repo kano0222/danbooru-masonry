@@ -42,11 +42,14 @@ export function describeDownloadProgress(progress: DownloadProgress) {
 
 export function updateDownloadButton(button: HTMLElement, postId: string): void {
   const archive = downloads.archiveProgress(postId);
-  const loading = !!archive || downloads.isDownloading(postId);
+  const queued = !archive && downloads.isQueued(postId);
+  const loading = !!archive || queued || downloads.isDownloading(postId);
   const failed = !loading && downloads.failures.has(postId);
   const downloaded = !loading && !failed && downloads.has(postId);
   const iconState = downloaded ? 'downloaded' : loading ? 'loading' : failed ? 'failed' : 'idle';
-  const progress = archive ?? (loading ? downloads.getDownloadProgress(postId, true) : undefined);
+  // 排队等待的图片还没有传输进度，用不确定进度的加载环表示下载中。
+  const progress: DownloadProgress | undefined = archive ?? (loading ? downloads.getDownloadProgress(postId, true) : undefined)
+    ?? (loading ? { phase: 'preparing' } : undefined);
   const label = progress ? describeDownloadProgress(progress) : failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '重新下载' : '下载原图';
   const data = button.dataset;
   if (!!archive !== (data.archiveBusy === 'true')) {

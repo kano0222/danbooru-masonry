@@ -145,6 +145,7 @@ describe('download manager queued counts and refresh', () => {
   });
 
   it('refreshes the selection scope on batch enqueue, dequeue, removal, and stop/finish', () => {
+    vi.stubGlobal('CSS', { escape: (id: string) => id });
     let listener!: Parameters<typeof downloads.subscribe>[0];
     vi.spyOn(downloads, 'ready').mockResolvedValue();
     vi.spyOn(downloads, 'subscribe').mockImplementation((cb) => {
@@ -178,6 +179,31 @@ describe('download manager queued counts and refresh', () => {
     listener({ queue: true });
     flushFrame();
     expect(s2.downloadSelection!.scope.pending).toBe(3);
+  });
+
+  it('refreshes card download buttons when queue membership changes', () => {
+    vi.stubGlobal('CSS', { escape: (id: string) => id });
+    let listener!: Parameters<typeof downloads.subscribe>[0];
+    vi.spyOn(downloads, 'ready').mockResolvedValue();
+    vi.spyOn(downloads, 'subscribe').mockImplementation((cb) => {
+      listener = cb as typeof listener;
+      return () => {};
+    });
+    const { doc } = setup();
+    const card = makeElement('card');
+    card.dataset.downloadPostId = '2';
+    (doc.querySelectorAll as any).mockImplementation((selector: string) =>
+      selector === '[data-download-post-id]' || selector === '[data-download-post-id="2"]' ? [card] : []);
+    vi.spyOn(downloads, 'isDownloading').mockReturnValue(false);
+    vi.spyOn(downloads, 'isQueued').mockImplementation(id => id === '2');
+
+    listener({ queue: true });
+    expect(card.dataset.downloadIconState).toBe('loading');
+    expect(card.dataset.downloadPhase).toBe('preparing');
+    expect(card.classList.toggle).toHaveBeenCalledWith('dmh-download-loading', true);
+    vi.spyOn(downloads, 'isQueued').mockReturnValue(false);
+    listener({ postId: '2', queue: true });
+    expect(card.dataset.downloadIconState).toBe('idle');
   });
 });
 
