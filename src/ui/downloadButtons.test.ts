@@ -65,6 +65,32 @@ it('reflects GIF progress changes without switching the loading state', () => {
   expect(card.attributes.get('aria-label')).toBe('下载中...');
 });
 
+it('shows queued batch candidates with the loading ring before their turn', () => {
+  const card = button();
+  card.element.dataset.cardAction = 'download';
+  const isDownloading = vi.spyOn(downloads, 'isDownloading').mockReturnValue(false);
+  const isQueued = vi.spyOn(downloads, 'isQueued').mockReturnValue(true);
+  updateDownloadButton(card.element, 'queued-1');
+  expect(card.element.dataset.downloadIconState).toBe('loading');
+  expect(card.classes.get('dmh-download-loading')).toBe(true);
+  expect(card.element.innerHTML).toBe(icons.downloadProgress);
+  expect(card.element.dataset.downloadPhase).toBe('preparing');
+  expect(card.attributes.get('aria-busy')).toBe('true');
+  expect(card.attributes.get('aria-label')).toBe('下载中...');
+  // 轮到该图片开始传输时仍保持加载环，不会短暂退回普通下载箭头。
+  isQueued.mockReturnValue(false);
+  isDownloading.mockReturnValue(true);
+  updateDownloadButton(card.element, 'queued-1');
+  expect(card.element.dataset.downloadIconState).toBe('loading');
+  expect(card.element.innerHTML).toBe(icons.downloadProgress);
+  expect(card.element.dataset.downloadPhase).toBe('preparing');
+  isDownloading.mockReturnValue(false);
+  updateDownloadButton(card.element, 'queued-1');
+  expect(card.element.dataset.downloadIconState).toBe('idle');
+  expect(card.classes.get('dmh-download-loading')).toBe(false);
+  expect(card.element.innerHTML).toBe(icons.cardDownload);
+});
+
 it('updates remounted cards and the current viewer with the panel closed, including failure and retry', async () => {
   const dialog = { open: false, addEventListener: vi.fn(), querySelectorAll: vi.fn(() => []) };
   let card = button();
@@ -153,5 +179,6 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   expect(downloads.failures.has(post.id)).toBe(false);
   expect(viewer.element.dataset.downloadPostId).toBe('9002');
   expect(viewer.classes.get('dmh-downloaded')).toBe(false);
-  expect(querySelectorAll.mock.calls.every(([selector]) => selector === '[data-download-post-id="9001"]')).toBe(true);
+  expect(querySelectorAll.mock.calls.every(([selector]) =>
+    selector === '[data-download-post-id="9001"]' || selector === '[data-download-post-id]')).toBe(true);
 });
