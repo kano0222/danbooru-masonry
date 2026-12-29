@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 
 const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
@@ -20,10 +19,7 @@ if (args.includes('--help')) {
 }
 for (const name of args) assert(Object.hasOwn(cases, name), usage);
 const require = createRequire(import.meta.url);
-const playwright = require.resolve('playwright-core', {
-  paths: [fileURLToPath(new URL('../', import.meta.url)), fileURLToPath(new URL('../../test-tools/', import.meta.url))],
-});
-const { chromium } = require(playwright);
+const { chromium } = require('playwright-core');
 const source = readFileSync(process.env.DMH_BUILD || new URL('../dist/danbooru-masonry.user.js', import.meta.url), 'utf8');
 const entry = 'if (adapter) boot(adapter);';
 assert.equal(source.split(entry).length, 2, '请检查构建产物及脚本启动入口');

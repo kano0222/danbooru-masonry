@@ -2,14 +2,11 @@
 
 这里记录可复用的操作、技术决策和待实机验收项。检查范围见[协作规范](AGENTS.md#日常开发流程)。
 
-## 本地开发与测试版
+## 本地开发
 
 以下命令从含 `package.json` 的仓库根目录运行。环境准备见[开发指南](docs/development.md)。
 
 - 修复下载逻辑时可执行 `pnpm exec vitest run src/core/downloads.test.ts`。多选相关用例在 `src/core/downloadScope.test.ts`、`src/ui/downloadSelection.test.ts`。设置交互还涉及 `src/main.test.ts`、`src/ui/downloadFailures.test.ts`。
-- 功能代码变动后运行 `pnpm build`。[构建后脚本](scripts/postbuild.mjs)检测到相邻的 `../build/danbooru-masonry-local.user.js` 时，才会同步 `../build/danbooru-masonry.js`。检查输出中的 `Updated` 和时间戳。只出现 `Built` 表示仅确认生成了 dist 产物。
-- 已安装通用加载器时刷新目标页面即可，控制台可查看本地构建时间。若新增权限或匹配范围，先检查加载器元数据。不要依赖旧 PR 专用加载器。只运行 `pnpm dev` 不会触发同步。
-- 本机的 `../build/` 和 `../test-tools/` 不属于仓库。换机时需重新准备相应环境，避免提交绝对路径、个人设置或测试媒体。
 
 ## 跨域下载记录
 
@@ -37,7 +34,7 @@
 
 [测试入口](scripts/browser-test.mjs)默认读取现有 `dist/danbooru-masonry.user.js`。运行前确认产物对应要测的源码。脚本不构建、不发布，不连接已打开的浏览器。
 
-需要 Chrome 和可解析的 `playwright-core`。脚本优先从项目查找，再查找相邻的 `../test-tools/node_modules/`。本机已有依赖。新环境可按需在独立的工具目录安装，例如 `npm install --prefix ../test-tools playwright-core`。无需修改项目依赖或锁文件。
+需要 Chrome 和 Node.js 可解析的 `playwright-core`。可在自选工具目录运行 `npm install playwright-core`，然后将当前终端的 `NODE_PATH` 设为该目录下 `node_modules` 的绝对路径。无需修改项目依赖或锁文件。
 
 ```sh
 node scripts/browser-test.mjs --help
