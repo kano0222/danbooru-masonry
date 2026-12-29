@@ -48,7 +48,7 @@ export function updateDownloadButton(button: HTMLElement, postId: string): void 
   const downloaded = !loading && !failed && downloads.has(postId);
   const iconState = downloaded ? 'downloaded' : loading ? 'loading' : failed ? 'failed' : 'idle';
   // 排队等待的图片还没有传输进度，用不确定进度的加载环表示下载中。
-  const progress = archive ?? (loading ? downloads.getDownloadProgress(postId, true) : undefined)
+  const progress: DownloadProgress | undefined = archive ?? (loading ? downloads.getDownloadProgress(postId, true) : undefined)
     ?? (loading ? { phase: 'preparing' } : undefined);
   const label = progress ? describeDownloadProgress(progress) : failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '重新下载' : '下载原图';
   const data = button.dataset;
