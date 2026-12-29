@@ -149,6 +149,7 @@ beforeEach(() => {
     scrollY: 0,
     scrollTo: vi.fn(),
     setTimeout: vi.fn(() => 1),
+    open: vi.fn(),
   });
   vi.stubGlobal('GM_getValue', (_key: string, fallback: unknown) => fallback);
   vi.spyOn(TagTranslationStore.prototype, 'load').mockResolvedValue(true);
@@ -430,12 +431,13 @@ describe('masonry launch and tag search', () => {
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
     expect(save).not.toHaveBeenCalled();
     nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
-    await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledTimes(2));
+    expect(window.open).toHaveBeenCalledWith(adapter.getPostsPageUrl('order:rank'), '_blank', 'noreferrer');
+    expect(adapter.getPosts).toHaveBeenCalledOnce();
     expect(save).not.toHaveBeenCalled();
     nodes.get('dmh-tags')!.value = ' a b ';
     nodes.get('dmh-search')!.handlers.get('submit')!.forEach((handler) => handler({ preventDefault: vi.fn() }));
     expect(save).toHaveBeenCalledExactlyOnceWith('danbooru-masonry.searchLibrary', { pinned: [], recent: ['a b'] });
-    await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledTimes(2));
     nodes.get('dmh-page')!.value = '2';
     nodes.get('dmh-page')!.handlers.get('keydown')!.forEach((handler) => handler({ key: 'Enter', preventDefault: vi.fn() }));
     expect(save).toHaveBeenCalledOnce();
@@ -543,38 +545,34 @@ describe('masonry launch and tag search', () => {
     expect(input.blur).toHaveBeenCalledOnce();
     expect(renderedState().tags).toBe('new_tag');
   });
-  it('searches ranked posts from the hot shortcut', async () => {
+  it('opens ranked posts from the hot shortcut in a new tab', async () => {
+    const openTab = vi.fn();
+    vi.stubGlobal('GM_openInTab', openTab);
     boot(adapter);
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
     vi.mocked(adapter.getPosts).mockClear();
+    vi.mocked(history.pushState).mockClear();
     nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
-    await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
-    expect(renderedState().tags).toBe('order:rank');
-    expect(nodes.get('dmh-tags')!.value).toBe('order:rank');
-    expect(history.pushState).toHaveBeenLastCalledWith(
-      expect.objectContaining({ dmh: expect.objectContaining({ tags: 'order:rank' }) }),
-      '',
-      adapter.getPostsPageUrl('order:rank', 1),
-    );
+    expect(openTab).toHaveBeenCalledWith(adapter.getPostsPageUrl('order:rank'), { active: true, insert: true });
+    expect(adapter.getPosts).not.toHaveBeenCalled();
+    expect(history.pushState).not.toHaveBeenCalled();
+    expect(renderedState().tags).toBe('old');
   });
-  it('searches the current user favorites and ignores missing identity', async () => {
+  it('opens the current user favorites in a new tab and ignores missing identity', async () => {
+    const openTab = vi.fn();
+    vi.stubGlobal('GM_openInTab', openTab);
     boot(adapter);
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
     const click = () => nodes.get('dmh-favorites-search')!.handlers.get('click')!.forEach((handler) => handler({}));
     vi.mocked(adapter.getPosts).mockClear();
     click();
-    expect(adapter.getPosts).not.toHaveBeenCalled();
+    expect(openTab).not.toHaveBeenCalled();
     document.body.dataset.currentUserId = '42';
     document.body.dataset.currentUserName = 'My Name';
     click();
-    await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
-    expect(renderedState().tags).toBe('ordfav:My_Name');
-    expect(nodes.get('dmh-tags')!.value).toBe('ordfav:My_Name');
-    expect(history.pushState).toHaveBeenLastCalledWith(
-      expect.objectContaining({ dmh: expect.objectContaining({ tags: 'ordfav:My_Name' }) }),
-      '',
-      adapter.getPostsPageUrl('ordfav:My_Name', 1),
-    );
+    expect(openTab).toHaveBeenCalledWith(adapter.getPostsPageUrl('ordfav:My_Name'), { active: true, insert: true });
+    expect(adapter.getPosts).not.toHaveBeenCalled();
+    expect(renderedState().tags).toBe('old');
   });
   it('preserves the dismissed search panel across window focus restoration but opens on explicit entry', async () => {
     boot(adapter);
@@ -775,7 +773,8 @@ describe('browser history and viewer media events', () => {
 
     (window as unknown as { scrollY: number }).scrollY = 240;
     vi.mocked(adapter.getPosts).mockResolvedValueOnce({ posts: [rankedPost], hasSourcePosts: true });
-    nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
+    nodes.get('dmh-tags')!.value = 'ranked_tag';
+    nodes.get('dmh-search')!.handlers.get('submit')!.forEach((handler) => handler({ preventDefault: vi.fn() }));
     await vi.waitFor(() => expect(renderedState().posts).toEqual([rankedPost]));
 
     const popstate = vi.mocked(window.addEventListener).mock.calls.find(

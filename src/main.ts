@@ -96,7 +96,7 @@ import {
   refreshViewerPreload,
   toggleZoomMode,
 } from './core/viewer';
-import { byId, preserveFocus, setText } from './utils/dom';
+import { byId, openInTab, preserveFocus, setText } from './utils/dom';
 import {
   bindScrollControls,
   scheduleScrollControlsUpdate,
@@ -365,14 +365,16 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     searchLibrary.record(query);
     searchTags(query);
   });
-  byId('dmh-hot-search')?.addEventListener('click', () => searchTags('order:rank'));
+  byId('dmh-hot-search')?.addEventListener('click', () => {
+    openInTab(state.adapter.getPostsPageUrl('order:rank'));
+  });
   byId('dmh-favorites-search')?.addEventListener('click', () => {
     const tag = getFavoriteSearchTag(
       currentUserId(),
       document.body.dataset.currentUserName || '',
       document.body.dataset.currentUserIsAnonymous === 'true',
     );
-    if (tag) searchTags(tag);
+    if (tag) openInTab(state.adapter.getPostsPageUrl(tag));
   });
   byId('dmh-title-exit')?.addEventListener('click', () => exitMasonry());
   byId('dmh-exit')?.addEventListener('click', () => exitMasonry());
