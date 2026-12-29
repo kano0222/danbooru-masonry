@@ -431,7 +431,7 @@ describe('masonry launch and tag search', () => {
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
     expect(save).not.toHaveBeenCalled();
     nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
-    expect(window.open).toHaveBeenCalledWith(adapter.getPostsPageUrl('order:rank'), '_blank', 'noreferrer');
+    expect(window.open).toHaveBeenCalledExactlyOnceWith(adapter.getPostsPageUrl('order:rank'), '_blank', 'noreferrer');
     expect(adapter.getPosts).toHaveBeenCalledOnce();
     expect(save).not.toHaveBeenCalled();
     nodes.get('dmh-tags')!.value = ' a b ';
@@ -553,7 +553,7 @@ describe('masonry launch and tag search', () => {
     vi.mocked(adapter.getPosts).mockClear();
     vi.mocked(history.pushState).mockClear();
     nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
-    expect(openTab).toHaveBeenCalledWith(adapter.getPostsPageUrl('order:rank'), { active: true, insert: true });
+    expect(openTab).toHaveBeenCalledExactlyOnceWith(adapter.getPostsPageUrl('order:rank'), { active: true, insert: true });
     expect(adapter.getPosts).not.toHaveBeenCalled();
     expect(history.pushState).not.toHaveBeenCalled();
     expect(renderedState().tags).toBe('old');
@@ -570,7 +570,7 @@ describe('masonry launch and tag search', () => {
     document.body.dataset.currentUserId = '42';
     document.body.dataset.currentUserName = 'My Name';
     click();
-    expect(openTab).toHaveBeenCalledWith(adapter.getPostsPageUrl('ordfav:My_Name'), { active: true, insert: true });
+    expect(openTab).toHaveBeenCalledExactlyOnceWith(adapter.getPostsPageUrl('ordfav:My_Name'), { active: true, insert: true });
     expect(adapter.getPosts).not.toHaveBeenCalled();
     expect(renderedState().tags).toBe('old');
   });
