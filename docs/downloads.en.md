@@ -28,6 +28,14 @@ A green check means the post is in your history. It stays visible in selection m
 
 **Skip downloaded images** is off by default and applies only to batches. If every file in an individual-download batch is skipped, the selection stays active and a notice shows the count. No folder permission is requested.
 
+## Resume after a refresh
+
+If you refresh the tab while saving a batch as individual files, reopen masonry view in that tab. A blue dot on **Download manager** means you can resume your previous downloads. Open **Download tasks**, check the destination, then choose **Resume downloads** or **Dismiss**. Nothing downloads automatically.
+
+- Downloads resume in order, including the file that was in progress. Files with a new download record since the batch started are skipped. If the browser saved a file without notifying the script, it may download again.
+- The original filename templates, animation settings and skip preference still apply. The script may need to load posts again or request folder access. You can retry if preparation fails.
+- Post IDs, progress and settings are kept in the current tab’s site session. Stopping, dismissing or finishing the queue clears it. Recovery is not guaranteed after closing the tab, navigating away or disabling session storage. Standalone downloads and ZIP archives are excluded.
+
 ## ZIP archives
 
 Choose **Download as ZIP** to edit the archive name and the **Include downloaded posts** option. Files follow grid order and use your filename templates and animation format. Duplicate names receive numeric suffixes.
@@ -68,7 +76,7 @@ Open **Download settings → Download filename templates**. Hover over a source 
 
 ## Download history
 
-**Clearing history affects all five sites and leaves saved files intact.** The same userscript in one browser profile shares records and badges by post ID across Danbooru, Safebooru, Sonohara, Hijiribe, and Shima. Switching accounts does not switch histories. Queues belong to the current page and folder permissions are site-specific.
+**Clearing history affects all five sites and leaves saved files intact.** The same userscript in one browser profile shares records and badges by post ID across Danbooru, Safebooru, Sonohara, Hijiribe, and Shima. Switching accounts does not switch histories. Queues belong to the current tab and folder permissions are site-specific.
 
 - **Back up and restore** — Export a JSON file from the **Download history** menu. Import adds missing post IDs. Exporting and skipping downloaded posts both wait for history to load. If some records could not be saved, export a backup before reloading.
 - **Interrupted operations** — You can select the same file again after an interrupted import. Clearing history cancels pending imports. If removal of old data failed, back up any new records before clearing again.

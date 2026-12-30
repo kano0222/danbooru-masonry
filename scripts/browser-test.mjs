@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
-  historyStartup, cancelButton, cancelButtonEn: cancelButton,
+  historyStartup, queueRecovery, queueRecoveryEn: queueRecovery, cancelButton, cancelButtonEn: cancelButton,
   viewerSwipe, tagSelection, templatesEn: templates,
   ...Object.fromEntries(mirrors.map(host => [host, mirror])),
   sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
@@ -1150,6 +1150,130 @@ async function touchBadges({ page, click, el }) {
   await click('notice-tasks');
   await page.locator('[data-dmh-dismiss-failed="1"]').click();
   assert(await arrow.isVisible());
+}
+
+async function queueRecovery({ page, click, el, name }) {
+  const english = name.endsWith('En');
+  const reload = async () => {
+    await page.reload();
+    await page.evaluate(installMocks);
+    if (english) await page.evaluate(() => window.GM_setValue('danbooru-masonry.language', 'en'));
+    await page.evaluate(instrumented);
+    await page.evaluate(mount, name);
+    assert.equal(await el('download-manager').isVisible(), false);
+    assert.equal(await page.evaluate(() => window.requests.length), 0);
+    await click('download-manager-open');
+  };
+  const begin = async () => {
+    await click('select-downloads');
+    await click('selection-all');
+    await click('selection-download');
+    await page.waitForFunction(() => window.requests.length === 1);
+  };
+  await page.evaluate(() => {
+    const { app } = window.fixture;
+    app.downloadFilenameTemplates.danbooru = 'saved-{postid}';
+    app.posts.push(...['4', '5'].map(id => ({ ...app.posts[0], id, fileUrl: 'https://cdn.donmai.us/' + id + '.jpg' })));
+  });
+  await begin();
+  await page.evaluate(() => {
+    window.fixture.downloads.cancelQueued('3');
+    window.requests[0].onload();
+  });
+  await page.waitForFunction(() => window.requests.length === 2);
+  if (!english) {
+    // 同源新窗口可继承一份会话存储，不能接管原标签页的队列。
+    await page.context().route('**/*', route => route.request().url() === page.url()
+      ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }) : route.abort());
+    const opened = page.waitForEvent('popup');
+    await page.evaluate(() => { window.open(location.href, '_blank'); });
+    const copy = await opened;
+    await copy.waitForLoadState();
+    assert(await copy.evaluate(() => !!sessionStorage.getItem('danbooru-masonry.queue.v1')));
+    await copy.evaluate(installMocks);
+    await copy.evaluate(instrumented);
+    await copy.evaluate(mount, name);
+    assert.equal(await copy.evaluate(() => sessionStorage.getItem('danbooru-masonry.queue.v1')), null);
+    await copy.close();
+  }
+  await reload();
+  assert(await el('recovery').isVisible());
+  const dot = () => el('download-manager-open').evaluate(button => {
+    const style = getComputedStyle(button, '::before');
+    return style.content !== 'none' && parseFloat(style.right) < parseFloat(style.left);
+  });
+  assert(await dot());
+  await page.evaluate(async () => {
+    const { downloads, app } = window.fixture;
+    const task = downloads.download(app.posts[0], '1.jpg');
+    await downloads.ready();
+    window.requests.pop().onerror({ error: 'network' });
+    await task.catch(() => {});
+  });
+  assert.equal(await el('download-failure-badge').textContent(), '1');
+  assert.equal(await dot(), false);
+  await page.evaluate(() => window.fixture.downloads.dismissFailure('1'));
+  assert(await dot());
+  assert.equal(await el('recovery-title').textContent(), english ? 'Resume your previous downloads?' : '是否继续上次的下载？');
+  assert.equal(await el('recovery').locator('input').count(), 0);
+  assert.equal(await el('recovery-dismiss').textContent(), english ? 'Dismiss' : '忽略');
+  assert.doesNotMatch(await el('recovery').innerText(), /\d/);
+  if (!english) {
+    await click('edit-directory');
+    await click('choose-directory');
+    await page.waitForFunction(() => window.fixture.downloads.directoryName === 'Fixture');
+    await page.evaluate(() => { window.permission = 'denied'; });
+    await click('download-tab-manager');
+    await click('recovery-start');
+    await page.waitForFunction(() => window.grants === 1);
+    assert.equal(await page.evaluate(() => window.requests.length), 0);
+    assert(await el('recovery').isVisible());
+    await click('edit-directory');
+    await click('browser-directory');
+    await click('download-tab-manager');
+  }
+  await page.evaluate(() => {
+    const { app } = window.fixture;
+    app.adapter.getPost = async () => { throw new Error('offline'); };
+  });
+  await click('recovery-start');
+  await page.waitForFunction(() => !document.getElementById('dmh-recovery-start').disabled);
+  assert(await el('recovery').isVisible());
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+  await page.evaluate(() => {
+    const { app } = window.fixture;
+    app.adapter.getPost = async id => ({ ...app.posts[0], id, fileUrl: 'https://cdn.donmai.us/' + id + '.jpg' });
+  });
+  await click('recovery-start');
+  const expected = ['2', '4', '5'];
+  for (const [i, id] of expected.entries()) {
+    await page.waitForFunction(n => window.requests.length > n, i);
+    assert.equal(await page.evaluate(n => window.requests[n].name, i), 'saved-' + id + '.jpg');
+    await page.evaluate(n => window.requests[n].onload(), i);
+  }
+  await page.waitForFunction(() => !window.fixture.downloads.batch.running);
+  await reload();
+  assert(!(await el('recovery').isVisible()));
+  await begin();
+  if (english) {
+    await click('download-manager-open');
+    await click('batch-stop');
+  } else {
+    await page.evaluate(() => window.requests[0].onload());
+    await page.waitForFunction(() => window.requests.length === 2);
+    await reload();
+    await page.evaluate(() => window.fixture.downloads.upsertRecord({
+      id: '2', filename: 'already.jpg', downloadedAt: Date.now(), url: window.fixture.app.posts[1].fileUrl,
+    }));
+    await click('recovery-start');
+    await page.waitForFunction(() => window.requests.length === 1);
+    assert.match(await page.evaluate(() => window.requests[0].url), /\/3\.jpg$/);
+    await reload();
+    assert(await el('recovery-start').isEnabled());
+    await click('recovery-dismiss');
+  }
+  await reload();
+  assert(!(await el('recovery').isVisible()));
 }
 
 async function cancelButton({ page, click, el, name }) {

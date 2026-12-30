@@ -55,6 +55,7 @@ node scripts/browser-test.mjs
 | `archive`、`archiveEn`、`archiveStream`、`archiveRetry`、`archiveRetryEn`、`archiveFiles` | ZIP | 中英文菜单、选择已下载项、保存回调、包名搜索、64 MiB 模拟目录写入与取消、失败重试、焦点、卡片状态及并发同名写入 |
 | `directory` | 文件夹权限 | 选择后焦点、被拒绝时不发起下载、授权后清理错误、窗口重新聚焦时刷新 |
 | `restore` | 保存位置恢复 | 损坏的记录阻止下载，明确恢复浏览器目录后允许下载 |
+| `queueRecovery`、`queueRecoveryEn` | 刷新恢复 | 同标签页刷新、窗口复制、自动包含中断项、离线与目录拒绝、跳过新增记录、停止与忽略 |
 | `repeatDownloads` | 重复下载 | 多选标记、重下提示、进度、单图保存和目录名 |
 | `skipSaved` | 跳过已下载 | 全部跳过时不申请授权，授权期间清空记录不扩大 ZIP 确认范围 |
 | `viewerSwipe` | 查看器触屏切换 | 跟手预览、回弹、短滑、手势取消、原图平移、鼠标拖动与视频控件区域 |

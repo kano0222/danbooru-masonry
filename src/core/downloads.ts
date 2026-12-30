@@ -1,5 +1,6 @@
 import { SharedHistoryStore, sharedHistoryHost } from './sharedHistory';
 import { ArchiveLimitError, archiveName, DownloadArchive, DIRECTORY_ZIP_LIMIT } from './downloadArchive';
+import type { QueueCheckpoint } from './downloadQueue';
 import type { Post } from '../adapters/types';
 import { DownloadTracker, transferProgress, type DownloadProgress, type ReportProgress } from './downloadProgress';
 import { isHttpUrl } from '../utils/url';
@@ -467,6 +468,7 @@ export class DownloadManager {
     'pending' | 'completed' | 'skipped' | 'failed' | 'ignored' | 'canceled' | 'removed'
   >();
   private batchItemId: string | null = null;
+  private checkpoint?: QueueCheckpoint;
   private readonly queuedIds = new Set<string>();
   private readonly recordIds = new Set<string>();
   private readonly reservedNames = new Set<string>();
@@ -665,6 +667,7 @@ export class DownloadManager {
   cancelQueued(id: string): boolean {
     const key = normalizeId(id);
     if (!key || this.inFlight.has(key) || !this.queuedIds.delete(key)) return false;
+    this.checkpoint?.remove(key);
     this.markRetryCanceled(key);
     this.batchItemStates.set(key, 'removed');
     this.batch.canceled++;
@@ -810,7 +813,7 @@ export class DownloadManager {
   download(
     post: Post,
     filename: DownloadBatchItem['filename'],
-    options: { force?: boolean } = {},
+    options: { force?: boolean; settings?: UgoiraConvertSettings } = {},
   ): Promise<'downloaded' | 'skipped'> {
     const id = normalizeId(post?.id);
     if (!id) return Promise.reject(new Error('帖子缺少 ID，无法下载。'));
@@ -825,11 +828,12 @@ export class DownloadManager {
     const controller = new AbortController();
     const tracker = new DownloadTracker(() => this.notify({ postId: id, progressOnly: true }));
     this.progress.set(id, tracker);
-    const task = this.runDownload(post, id, filename, tracker, options.force === true, controller.signal).catch(error => {
+    const task = this.runDownload(post, id, filename, tracker, options.force === true, controller.signal, options.settings).catch(error => {
       // 独立下载与尚未轮到的队列项共用同一帖子，浏览器主动取消也要同步。
       if (isCanceledError(error)) {
         this.markRetryCanceled(id);
         if (this.queuedIds.delete(id)) {
+          this.checkpoint?.remove(id);
           this.batchItemStates.set(id, 'removed');
           this.batch.canceled++;
         }
@@ -866,7 +870,10 @@ export class DownloadManager {
   }
 
   /** 串行执行批量下载。单项失败继续执行，不中断整个队列。 */
-  async downloadBatch(items: DownloadBatchItem[], includeSaved = false): Promise<void> {
+  async downloadBatch(
+    items: DownloadBatchItem[], includeSaved = false,
+    options: { checkpoint?: QueueCheckpoint; settings?: UgoiraConvertSettings } = {},
+  ): Promise<void> {
     if (this.directoryRestoreFailed) await this.ready();
     if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
     if (this.batch.running) throw new Error('已有一个批量下载任务正在进行。');
@@ -879,6 +886,7 @@ export class DownloadManager {
         if (includeSaved || !this.has(id)) this.queuedIds.add(id);
       }
     }
+    this.checkpoint = options.checkpoint;
     this.batch.running = true;
     this.batch.total = items.length;
     this.batch.completed = 0;
@@ -902,8 +910,9 @@ export class DownloadManager {
         }
         const wasQueued = this.queuedIds.delete(id);
         this.batchItemId = id || null;
+        this.checkpoint?.start(id, this.batch.completed);
         try {
-          const result = await this.download(item.post, item.filename, { force: includeSaved });
+          const result = await this.download(item.post, item.filename, { force: includeSaved, settings: options.settings });
           if (result === 'downloaded') {
             if (id) this.batchItemStates.set(id, 'completed');
             this.batch.completed += 1;
@@ -926,7 +935,9 @@ export class DownloadManager {
         }
         this.notify(wasQueued ? { postId: id, queue: true } : undefined);
       }
+      this.checkpoint?.clear();
     } finally {
+      this.checkpoint = undefined;
       const hadQueued = this.queuedIds.size > 0;
       this.batch.running = false;
       this.queuedIds.clear();
@@ -940,6 +951,7 @@ export class DownloadManager {
   stopBatch(): void {
     if (!this.batch.running) return;
     if (this.archive && this.progress.get('zip')?.current.phase === 'saving') return;
+    this.checkpoint?.clear();
     this.batch.stopping = true;
     if (this.batchItemId) {
       this.cancelDownload(this.batchItemId);
@@ -1368,9 +1380,10 @@ export class DownloadManager {
     tracker: DownloadTracker,
     force = false,
     signal?: AbortSignal,
+    settings = this.ugoiraSettings,
   ): Promise<'downloaded' | 'skipped'> {
     // 一次下载任务开始时固定转换设置；下载期间修改设置不影响本次任务。
-    const ugoiraSettings = { ...this.ugoiraSettings };
+    const ugoiraSettings = { ...settings };
     const report = tracker.report;
     // 刷新后首次单图下载前先恢复历史与目录，避免重复下载或落错目录。
     let requestedName = typeof filename === 'string' ? filename : '';

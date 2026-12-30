@@ -1,0 +1,135 @@
+import type { AppState } from '../core/state';
+import { DirectoryAccessError, downloads, type DownloadBatchItem } from '../core/downloads';
+import { checkpointQueue, clearQueue, pendingQueue, readQueue, restorePosts, type SavedQueue } from '../core/downloadQueue';
+import { buildDownloadFilename, showSnackbar } from '../core/viewer';
+import { localizeText, textMarkup, t } from './i18n';
+import { byId } from '../utils/dom';
+import { notifyBatch } from './downloadNotice';
+
+export function recoveryMarkup() {
+  return `<section id="dmh-recovery" class="dmh-settings-group" aria-labelledby="dmh-recovery-title" hidden>
+    <div class="dmh-recovery-info">
+      <h3 class="dmh-settings-group-title" id="dmh-recovery-title">${textMarkup('是否继续上次的下载？')}</h3>
+      <p class="dmh-setting-help" id="dmh-recovery-status" role="status"></p>
+    </div>
+    <div class="dmh-download-controls">
+      <button type="button" class="dmh-blacklist-save" id="dmh-recovery-start">${textMarkup('继续下载')}</button>
+      <button type="button" class="dmh-template-reset" id="dmh-recovery-dismiss">${textMarkup('忽略')}</button>
+    </div>
+  </section>`;
+}
+
+export function bindDownloadRecovery(state: AppState, setPreparing: (value: boolean) => void) {
+  const panel = byId('dmh-recovery');
+  const start = byId<HTMLButtonElement>('dmh-recovery-start');
+  const dismiss = byId<HTMLButtonElement>('dmh-recovery-dismiss');
+  const status = byId('dmh-recovery-status');
+  let pending = panel ? pendingQueue() : undefined;
+  let loading: AbortController | undefined;
+
+  function message(text: string) {
+    if (!status) return;
+    status.hidden = !text;
+    localizeText(status, text);
+  }
+
+  function showQueue() {
+    if (panel) panel.hidden = !pending;
+    message('');
+  }
+
+  function render(busy: boolean) {
+    if (!pending || !start || !dismiss) return;
+    start.disabled = busy;
+    dismiss.disabled = busy && !loading;
+    localizeText(dismiss, loading ? '取消准备' : '忽略');
+  }
+
+  function discard() {
+    try { clearQueue(sessionStorage); } catch { /* 存储已被禁用。 */ }
+    pending = undefined;
+    showQueue();
+  }
+
+  // 所有普通批量任务共用同一个提交入口。存储不可用时仍可正常下载。
+  async function submit(items: DownloadBatchItem[], includeSaved: boolean, previous?: SavedQueue) {
+    const snapshot: SavedQueue = {
+      ids: items.map(item => item.post.id), active: null, includeSaved,
+      total: previous?.total ?? items.length, completed: previous?.completed ?? 0,
+      created: previous?.created ?? Date.now(),
+      templates: previous?.templates ?? state.downloadFilenameTemplates,
+      settings: previous?.settings ?? { ...downloads.ugoiraSettings },
+    };
+    const unavailable = () => showSnackbar(t('无法暂存队列，刷新后将无法恢复。'));
+    let checkpoint;
+    try { checkpoint = checkpointQueue(sessionStorage, snapshot, unavailable); }
+    catch { unavailable(); }
+    pending = undefined;
+    showQueue();
+    try {
+      await downloads.downloadBatch(items, includeSaved, { checkpoint, settings: previous?.settings });
+    } catch (error) {
+      try { pending = readQueue(sessionStorage); } catch { pending = undefined; }
+      showQueue();
+      throw error;
+    }
+  }
+
+  async function resume(queue: SavedQueue) {
+    const controller = new AbortController();
+    loading = controller;
+    setPreparing(true);
+    message('准备中…');
+    try {
+      await downloads.ready();
+      controller.signal.throwIfAborted();
+      if (downloads.directoryName || downloads.directoryRestoreFailed) await downloads.prepareDirectory();
+      controller.signal.throwIfAborted();
+      await downloads.requireHistory();
+      const ids = queue.ids.filter(id => queue.includeSaved || !downloads.has(id));
+      const posts = await restorePosts(ids, state.posts, state.adapter, controller.signal,
+        index => message(`正在读取帖子 ${index}/${ids.length}`));
+      const saved = new Set<string>();
+      if (queue.includeSaved) {
+        for (const record of downloads.records) {
+          if (record.downloadedAt >= queue.created) saved.add(record.id);
+        }
+      }
+      const items = posts.filter(post => !downloads.isDownloading(post.id) && !saved.has(post.id) &&
+        (queue.includeSaved || !downloads.has(post.id))).map(post => ({
+        post, filename: () => buildDownloadFilename(post, queue.templates),
+      }));
+      if (!items.length) {
+        message('没有可继续的图片，请检查下载记录或帖子是否可用。');
+        return;
+      }
+      loading = undefined;
+      const work = submit(items, queue.includeSaved, queue);
+      setPreparing(false);
+      if (panel?.closest('dialog')?.open && byId('dmh-download-pane-manager')?.hidden === false) {
+        byId('dmh-download-tab-manager')?.focus();
+      }
+      await work;
+      notifyBatch(undefined, queue.ids.length - items.length);
+    } catch (error) {
+      if (controller.signal.aborted) message('');
+      else if (pending) message(error instanceof DirectoryAccessError ? error.message : '无法恢复队列，请重试。');
+      else showSnackbar(t('无法恢复队列，请重试。'));
+    } finally {
+      loading = undefined;
+      setPreparing(false);
+    }
+  }
+
+  dismiss?.addEventListener('click', () => {
+    if (loading) { loading.abort(); return; }
+    discard();
+    setPreparing(false);
+    byId('dmh-download-tab-manager')?.focus();
+  });
+  start?.addEventListener('click', () => {
+    if (pending && !loading && !start.disabled) void resume(pending);
+  });
+  showQueue();
+  return { submit, render, get pending() { return !!pending; } };
+}
