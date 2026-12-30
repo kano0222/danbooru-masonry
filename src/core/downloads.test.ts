@@ -499,6 +499,34 @@ describe('DownloadManager.download', () => {
     expect(manager.records).toHaveLength(0);
   });
 
+  it.each(['not_succeeded', 'unknown'])('handles an unexplained browser interruption after transfer (%s)', async error => {
+    const { manager, gm } = createManager();
+    const batch = manager.downloadBatch([{ post: makePost(), filename: '1.png' }]);
+    await tick();
+    gm.calls[0].onprogress?.({ loaded: 1024, total: 1024 });
+    gm.calls[0].onerror?.({ id: 42, error, details: undefined });
+    await batch;
+    expect(manager.batch).toMatchObject({ canceled: 1, failed: 0, completed: 0 });
+    expect(manager.failures.size).toBe(0);
+    expect(manager.records).toHaveLength(0);
+  });
+
+  it.each([
+    [99, 100, undefined],
+    [0, 0, undefined],
+    [100, 100, 'FILE_NO_SPACE'],
+    [100, 100, { error: { current: 'NETWORK_FAILED' } }],
+  ])('keeps incomplete transfers and explicit save errors retryable (%j/%j, %j)', async (loaded, total, details) => {
+    const { manager, gm } = createManager();
+    const task = manager.download(makePost(), '1.png');
+    await tick();
+    gm.calls[0].onprogress?.({ loaded, total });
+    gm.calls[0].onerror?.({ error: 'not_succeeded', details });
+    await expect(task).rejects.toThrow('下载失败');
+    expect(manager.failures.has('1')).toBe(true);
+    expect(manager.records).toHaveLength(0);
+  });
+
   it('records not_succeeded as a real network failure instead of a cancellation', async () => {
     const { manager, gm } = createManager();
     const promise = manager.download(makePost({ id: '4' }), '4.png');
@@ -675,6 +703,26 @@ describe('DownloadManager.downloadBatch', () => {
     expect(abort).toHaveBeenCalledOnce();
     expect(manager.getDownloadTasks().active).toHaveLength(0);
     expect(manager.failures.size).toBe(0);
+  });
+
+  it.each([true, false])('waits for async abort confirmation after a generic GM error (accepted: %s)', async accepted => {
+    let confirm!: (ok: boolean) => void;
+    const { manager } = createManager({ gmDownload: details => ({
+      abort() {
+        details.onerror?.({ error: 'not_succeeded' });
+        return new Promise<boolean>(resolve => { confirm = resolve; });
+      },
+    }) });
+    const task = manager.download(makePost({ id: '1' }), 'one.png');
+    await tick();
+    expect(manager.cancelDownload('1')).toBe(true);
+    await tick();
+    expect(manager.getDownloadTask('1')?.canceling).toBe(true);
+    expect(manager.failures.size).toBe(0);
+    confirm(accepted);
+    if (accepted) await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    else await expect(task).rejects.toThrow('下载失败');
+    expect(manager.failures.has('1')).toBe(!accepted);
   });
 
   it.each(['throw', 'reject', 'false'])('preserves the real browser result on abort failure (%s)', async mode => {

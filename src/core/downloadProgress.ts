@@ -15,6 +15,7 @@ export class DownloadTracker {
   filename = '';
   browserCancelOnly = false;
   abortBrowser?: () => void | boolean | PromiseLike<void | boolean>;
+  pendingBrowserFailure?: () => void;
   private latest: DownloadProgress = { phase: 'preparing' };
   private canceling = false;
   get current(): DownloadProgress {

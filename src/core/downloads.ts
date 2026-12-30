@@ -32,6 +32,7 @@ export interface DownloadFailure {
   message: string;
   failedAt: number;
   retrySaved?: boolean;
+  retryCanceled?: boolean;
 }
 
 /** 批量下载进度。`running` 表示队列是否仍在执行。 */
@@ -633,13 +634,14 @@ export class DownloadManager {
     // 先尝试中止真正落盘的浏览器请求。失败时保留回调和历史写入能力。
     const fallback = () => {
       tracker.setBrowserCancelOnly();
+      tracker.pendingBrowserFailure?.();
       return false;
     };
+    tracker.setCanceling(true);
     try {
       const pending = tracker.abortBrowser?.();
       if (pending === false) return fallback();
       if (pending && typeof pending !== 'boolean') {
-        tracker.setCanceling(true);
         void Promise.resolve(pending).then(result => {
           if (this.abortControllers.get(id) !== controller || tracker.current.phase === 'saving') return;
           if (result === false) fallback();
@@ -651,13 +653,19 @@ export class DownloadManager {
       return fallback();
     }
     controller.abort(createCanceledError());
-    tracker.setCanceling(true);
     return true;
+  }
+
+  private markRetryCanceled(id: string): void {
+    // 保留下载管理中的旧失败供重试，卡片和查看器只显示最近一次操作的结果。
+    const failure = this.failures.get(id);
+    if (failure) failure.retryCanceled = true;
   }
 
   cancelQueued(id: string): boolean {
     const key = normalizeId(id);
     if (!key || this.inFlight.has(key) || !this.queuedIds.delete(key)) return false;
+    this.markRetryCanceled(key);
     this.batchItemStates.set(key, 'removed');
     this.batch.canceled++;
     this.notify({ postId: key, queue: true });
@@ -819,9 +827,12 @@ export class DownloadManager {
     this.progress.set(id, tracker);
     const task = this.runDownload(post, id, filename, tracker, options.force === true, controller.signal).catch(error => {
       // 独立下载与尚未轮到的队列项共用同一帖子，浏览器主动取消也要同步。
-      if (isCanceledError(error) && this.queuedIds.delete(id)) {
-        this.batchItemStates.set(id, 'removed');
-        this.batch.canceled++;
+      if (isCanceledError(error)) {
+        this.markRetryCanceled(id);
+        if (this.queuedIds.delete(id)) {
+          this.batchItemStates.set(id, 'removed');
+          this.batch.canceled++;
+        }
       }
       throw error;
     }).finally(() => {
@@ -1596,19 +1607,27 @@ export class DownloadManager {
         reject(new Error('当前脚本管理器不支持 GM_download。'));
         return;
       }
+      let transferred = false;
       try {
         const handle = download({
           url,
           name: filename,
           saveAs: false,
-          onprogress: event => { if (touch()) onProgress?.(event); },
+          onprogress: event => {
+            if (!touch()) return;
+            const { loaded, total, lengthComputable } = (event ?? {}) as ProgressEvent;
+            transferred = lengthComputable !== false && Number.isFinite(total) && total > 0 && loaded === total;
+            onProgress?.(event);
+          },
           onload: () => resolve(),
-          onerror: (error) =>
-            reject(
-              canceled(error)
-                ? createCanceledError()
-                : new Error('下载失败，请稍后重试。'),
-            ),
+          onerror: (error) => {
+            if (canceled(error)) return reject(createCanceledError());
+            const fail = () => reject(new Error('下载失败，请稍后重试。'));
+            // 有些管理器在 abort() 确认前先回调通用错误。中止被拒绝时才按失败处理。
+            if (tracker?.current.phase === 'canceling') tracker.pendingBrowserFailure = fail;
+            else if (!archive && transferred && isUnspecifiedSaveInterruption(error)) reject(createCanceledError());
+            else fail();
+          },
           ontimeout: () => reject(new Error(TIMEOUT_MESSAGE)),
           onabort: () => reject(createCanceledError()),
         });
@@ -1962,6 +1981,15 @@ function isAbortError(error: unknown): boolean {
 
 function isBlob(value: unknown): value is Blob {
   return typeof Blob !== 'undefined' && value instanceof Blob;
+}
+
+// Tampermonkey 5.5.1 的下载状态变更事件可能只转发 interrupted，丢失 USER_CANCELED。
+// 仅在单文件传输完整且回调没有具体错误时按保存窗口取消处理。
+function isUnspecifiedSaveInterruption(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const info = error as Record<string, unknown>;
+  return (info.error === 'not_succeeded' || info.error === 'unknown') &&
+    info.details == null && Object.keys(info).every(key => key === 'id' || key === 'error' || key === 'details');
 }
 
 // 浏览器和脚本管理器可能把取消原因放在 details.error.current 或 message 中。

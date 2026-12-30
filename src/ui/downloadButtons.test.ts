@@ -191,6 +191,15 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   expect(card.classes.get('dmh-download-failed')).toBe(true);
   expect(card.element.innerHTML).toBe(icons.downloadFailed);
 
+  const canceledRetry = downloads.retryFailed(post.id);
+  await vi.waitFor(() => expect(gm).toHaveBeenCalledTimes(2));
+  gm.mock.calls[1][0].onabort();
+  await expect(canceledRetry).rejects.toMatchObject({ name: 'AbortError' });
+  expect(downloads.failures.has(post.id)).toBe(true);
+  expect(card.element.dataset.downloadIconState).toBe('idle');
+  expect(viewer.element.dataset.downloadIconState).toBe('idle');
+  gm.mockClear();
+
   // 重试进行中失败记录仍在表内，忙碌状态优先于失败状态，图标不应残留失败提示。
   const retry = downloads.download(post, '9001.jpg');
   expect(card.classes.get('dmh-download-failed')).toBe(false);
@@ -200,7 +209,7 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   expect(viewer.classes.get('dmh-download-failed')).toBe(false);
   expect(viewer.attributes.get('aria-busy')).toBe('true');
   await Promise.resolve();
-  gm.mock.calls[1][0].onerror({ error: 'network' });
+  gm.mock.calls[0][0].onerror({ error: 'network' });
   await expect(retry).rejects.toThrow('下载失败');
   expect(card.classes.get('dmh-download-loading')).toBe(false);
   expect(card.classes.get('dmh-download-failed')).toBe(true);
@@ -212,7 +221,7 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   card = button();
   updateDownloadButton(card.element, post.id);
   await Promise.resolve();
-  gm.mock.calls[2][0].onload();
+  gm.mock.calls[1][0].onload();
   await batch;
   expect(card.attributes.get('aria-busy')).toBe('false');
   expect(card.classes.get('dmh-downloaded')).toBe(true);
@@ -221,7 +230,7 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   const again = downloads.redownload(post, '9001.jpg');
   expect(card.attributes.get('aria-busy')).toBe('true');
   await Promise.resolve();
-  gm.mock.calls[3][0].onerror({ error: 'not_succeeded', details: { error: 'USER_CANCELED' } });
+  gm.mock.calls[2][0].onerror({ error: 'not_succeeded', details: { error: 'USER_CANCELED' } });
   await expect(again).rejects.toMatchObject({ name: 'AbortError' });
   expect(card.attributes.get('aria-busy')).toBe('false');
   expect(card.classes.get('dmh-downloaded')).toBe(true);

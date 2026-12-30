@@ -228,9 +228,13 @@ export function installStyles(): void {
     }
     #dmh-app .dmh-card-actions .dmh-card-action:focus-visible { outline: 2px solid white; outline-offset: -3px; }
     #dmh-app :is(.dmh-card-actions, .dmh-viewer-actions) [data-download-icon-state].dmh-download-failed {
-      background: rgba(15,23,36,.83) !important;
+      background: var(--dmh-surface-translucent) !important;
     }
-    #dmh-app [data-download-icon-state].dmh-download-failed svg { color: #ff8585; }
+    #dmh-app [data-download-icon-state].dmh-download-failed svg {
+      width: 54%; height: 54%; stroke-width: 1.9;
+      color: color-mix(in srgb, var(--dmh-danger) 62%, var(--dmh-text-muted));
+    }
+    #dmh-app [data-download-icon-state].dmh-download-failed:is(:hover,:focus-visible) svg { color: var(--dmh-danger); }
     #dmh-app .dmh-card-actions .dmh-card-download-button[data-download-phase] {
       background: var(--dmh-accent-control) !important; color: var(--dmh-accent); cursor: progress;
     }

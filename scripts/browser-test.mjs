@@ -1193,6 +1193,21 @@ async function cancelButton({ page, click, el, name }) {
   await viewer.press('Enter');
   await page.waitForFunction(() => !window.fixture.downloads.isDownloading('1'));
   assert.equal(await viewer.getAttribute('data-download-icon-state'), 'idle');
+
+  // 第二项模拟传输完成后取消保存，脚本管理器未转发具体中断原因。
+  await page.waitForFunction(() => window.requests.length === 2);
+  await page.evaluate(() => {
+    window.fixture.showViewer(window.fixture.app, 1);
+    window.requests[1].onprogress({ loaded: 1024, total: 1024 });
+    window.requests[1].onerror({ error: 'not_succeeded' });
+  });
+  await page.waitForFunction(() => window.requests.length === 3);
+  assert.equal(await viewer.getAttribute('data-download-post-id'), '2');
+  assert.equal(await viewer.getAttribute('data-download-icon-state'), 'idle');
+  assert.deepEqual(await page.evaluate(() => {
+    const { downloads } = window.fixture;
+    return [downloads.batch.canceled, downloads.failures.size, downloads.records.length];
+  }), [2, 0, 0]);
 }
 
 async function repeatDownloads({ page, click, el }) {

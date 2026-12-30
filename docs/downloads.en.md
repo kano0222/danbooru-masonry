@@ -22,7 +22,9 @@ Choose **Select images** in the toolbar and click images to select them. Files d
 | Preview | Alt-click or press Enter on a focused checkbox |
 | Exit selection mode | Esc |
 
-A green check means the post is in your history. It stays visible in selection mode. Turn off **Show downloaded badges** in **Download settings** to hide it. Repeat downloads show a notice without asking for confirmation. If a retry fails, the failure icon appears and the earlier record stays intact.
+If a single file finishes transferring and the userscript manager reports an interruption without a reason, the script treats it as a canceled save and adds no history entry. If you didn’t cancel and the file is missing, check your browser’s downloads list.
+
+A green check means the post is in your history. It stays visible in selection mode. Turn off **Show downloaded badges** in **Download settings** to hide it. Repeat downloads show a notice without asking for confirmation. If a retry fails, the failure icon appears and the earlier record stays intact. Canceling a retry hides the failure icon on the image. You can still retry or dismiss the original failure in **Download tasks**.
 
 **Skip downloaded images** is off by default and applies only to batches. If every file in an individual-download batch is skipped, the selection stays active and a notice shows the count. No folder permission is requested.
 
