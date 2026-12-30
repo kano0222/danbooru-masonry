@@ -632,8 +632,7 @@ export class DownloadManager {
         tracker.current.phase === 'canceling') return false;
     // 先尝试中止真正落盘的浏览器请求。失败时保留回调和历史写入能力。
     const fallback = () => {
-      tracker.browserCancelOnly = true;
-      tracker.setCanceling(false);
+      tracker.setBrowserCancelOnly();
       return false;
     };
     try {
@@ -1616,7 +1615,7 @@ export class DownloadManager {
         // 没有中止句柄时仍须等待浏览器结果，否则文件可能成功落盘却没有历史。
         if (tracker) {
           const request = handle as { abort?: DownloadTracker['abortBrowser'] } | null;
-          if (typeof request?.abort !== 'function') tracker.browserCancelOnly = true;
+          if (typeof request?.abort !== 'function') tracker.setBrowserCancelOnly();
           else {
             const abort = request.abort.bind(request);
             tracker.abortBrowser = abort;

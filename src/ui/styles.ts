@@ -244,7 +244,7 @@ export function installStyles(): void {
     :is([data-download-phase="converting"],[data-download-phase="finalizing"],[data-download-phase="extracting"]) .dmh-progress-convert { display: block; }
     #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) .dmh-progress-cancel { display: none; color: var(--dmh-danger); }
     #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) [data-download-phase].dmh-download-loading[data-download-cancelable="true"]:is(:hover,:focus-visible) { cursor: pointer; }
-    #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) [data-download-phase].dmh-download-loading[data-download-cancelable="true"]:is(:hover,:focus-visible) svg > :not(.dmh-progress-cancel) { display: none; }
+    #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) [data-download-phase].dmh-download-loading[data-download-cancelable="true"]:is(:hover,:focus-visible) :is(.dmh-progress-arrow,.dmh-progress-convert) { display: none; }
     #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) [data-download-phase].dmh-download-loading[data-download-cancelable="true"]:is(:hover,:focus-visible) .dmh-progress-cancel { display: block; }
     @media (prefers-reduced-motion: reduce) {
       #dmh-app .dmh-download-loading .dmh-progress-arc { animation: none; transition: none; }
@@ -853,9 +853,11 @@ export function installStyles(): void {
       white-space: nowrap; padding: 3px 7px; border-radius: 5px; background: rgba(15,23,36,.88);
       color: white; font: 600 12px/1.35 system-ui, sans-serif; font-variant-numeric: tabular-nums; pointer-events: none;
     }
+    #dmh-download.dmh-download-loading[aria-description]:not(:hover):not(:focus-visible)::before { content: attr(aria-description); }
     #dmh-app #dmh-download.dmh-download-loading[data-download-caption]:not(:hover):not(:focus-visible)::before { content: attr(data-download-caption); }
     #dmh-app .dmh-viewer[data-toolbar-position="bottom"] #dmh-download.dmh-download-loading::before { top: auto; bottom: calc(100% + 8px); }
     #dmh-app #dmh-download[data-dmh-tooltip]::after { max-width: min(246px, 75vw); white-space: normal; width: max-content; font-variant-numeric: tabular-nums; }
+    #dmh-app #dmh-download.dmh-download-loading[data-dmh-tooltip]::after { left: auto; right: 0; transform: none; }
     .dmh-viewer-nav { position: absolute; top: 50%; z-index: 3; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: var(--dmh-accent-control); color: var(--dmh-accent); cursor: pointer; opacity: 1; transform: translateY(-50%); box-shadow: 0 2px 8px var(--dmh-accent-muted); transition: background .16s ease, color .16s ease, opacity .18s ease, transform .16s ease, box-shadow .16s ease; }
     .dmh-viewer-nav:hover { background: var(--dmh-accent-control-hover); color: var(--dmh-accent-control-text); transform: translateY(-50%) scale(1.06); box-shadow: 0 4px 12px var(--dmh-focus-glow); }
     .dmh-viewer-prev { left: 22px; }

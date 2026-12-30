@@ -19,6 +19,7 @@ function button(id = '') {
     id, dataset: {}, innerHTML: '',
     style: { setProperty: vi.fn(), removeProperty: vi.fn() },
     setAttribute: attributes.set.bind(attributes),
+    removeAttribute: attributes.delete.bind(attributes),
     classList: { toggle: classes.set.bind(classes) },
   } as unknown as HTMLElement;
   return { element, attributes, classes };
@@ -76,7 +77,8 @@ it('shows queued batch candidates with the loading ring before their turn', () =
   expect(card.element.innerHTML).toBe(icons.downloadProgress);
   expect(card.element.dataset.downloadPhase).toBe('preparing');
   expect(card.attributes.get('aria-busy')).toBe('true');
-  expect(card.attributes.get('aria-label')).toBe('下载中...');
+  expect(card.attributes.get('aria-label')).toBe('取消排队');
+  expect(card.attributes.get('data-dmh-tooltip')).toBe('取消排队');
   // 轮到该图片开始传输时仍保持加载环，不会短暂退回普通下载箭头。
   isQueued.mockReturnValue(false);
   isDownloading.mockReturnValue(true);
@@ -105,6 +107,9 @@ it('shows the cancel cross only while a loading button can cancel its task', () 
 
   updateDownloadButton(card.element, '1');
   expect(card.element.dataset.downloadCancelable).toBe('true');
+  expect(card.attributes.get('aria-label')).toBe('取消下载 · 40%');
+  expect(card.attributes.get('aria-description')).toBe('正在下载 40%');
+  expect(card.attributes.get('data-dmh-tooltip')).toBe('取消下载 · 40%');
   expect(card.element.innerHTML).toBe(icons.downloadProgress);
   expect(icons.downloadProgress).toContain('class="dmh-progress-cancel"');
   expect(icons.downloadProgress).toContain('d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"');
@@ -120,6 +125,8 @@ it('shows the cancel cross only while a loading button can cancel its task', () 
   task.mockReturnValue({ ...active, browserCancelOnly: true });
   updateDownloadButton(card.element, '1');
   expect(card.element.dataset.downloadCancelable).toBe('false');
+  expect(card.attributes.has('aria-description')).toBe(false);
+  expect(card.attributes.get('data-dmh-tooltip')).toBe('正在下载 40%');
 
   archive.mockReturnValue({ phase: 'packing' });
   updateDownloadButton(card.element, '1');
@@ -189,7 +196,7 @@ it('updates remounted cards and the current viewer with the panel closed, includ
   expect(card.classes.get('dmh-download-failed')).toBe(false);
   expect(card.classes.get('dmh-download-loading')).toBe(true);
   expect(card.element.dataset.downloadIconState).toBe('loading');
-  expect(card.attributes.get('aria-label')).toBe('下载中...');
+  expect(card.attributes.get('aria-label')).toBe('取消下载');
   expect(viewer.classes.get('dmh-download-failed')).toBe(false);
   expect(viewer.attributes.get('aria-busy')).toBe('true');
   await Promise.resolve();

@@ -743,8 +743,11 @@ describe('DownloadManager.downloadBatch', () => {
   it('waits for browser confirmation when GM_download provides no abort handle', async () => {
     let request!: GmDownloadDetailsLike;
     const { manager } = createManager({ gmDownload: details => { request = details; } });
+    const states: boolean[] = [];
+    manager.subscribe(() => states.push(!!manager.getDownloadTask('1')?.browserCancelOnly));
     const result = manager.download(makePost({ id: '1' }), 'one.png');
     await tick();
+    expect(states.at(-1)).toBe(true);
     expect(manager.getDownloadTask('1')?.browserCancelOnly).toBe(true);
     expect(manager.cancelDownload('1')).toBe(false);
     request.onload?.();

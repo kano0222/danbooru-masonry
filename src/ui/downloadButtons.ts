@@ -52,7 +52,10 @@ export function updateDownloadButton(button: HTMLElement, postId: string): void 
   // 排队等待的图片还没有传输进度，用不确定进度的加载环表示下载中。
   const progress: DownloadProgress | undefined = archive ?? (loading ? downloads.getDownloadProgress(postId, true) : undefined)
     ?? (loading ? { phase: 'preparing' } : undefined);
-  const label = progress ? describeDownloadProgress(progress) : failed ? '下载失败，点击重试' : loading ? '下载中...' : downloaded ? '重新下载' : '下载原图';
+  const status = progress ? describeDownloadProgress(progress) : '';
+  const label = queued ? '取消排队'
+    : cancelable ? (progress?.percent === undefined ? '取消下载' : `取消下载 · ${progress.percent}%`)
+    : status || (failed ? '下载失败，点击重试' : downloaded ? '重新下载' : '下载原图');
   const data = button.dataset;
   if (!!archive !== (data.archiveBusy === 'true')) {
     data.archiveBusy = String(!!archive);
@@ -61,9 +64,10 @@ export function updateDownloadButton(button: HTMLElement, postId: string): void 
   const previous = data.downloadIconState;
   if (data.downloadPostId === postId && previous === iconState &&
       data.downloadPhase === progress?.phase && data.downloadLabel === label &&
-      data.downloadCancelable === String(cancelable)) return;
+      data.downloadStatus === status && data.downloadCancelable === String(cancelable)) return;
   data.downloadPostId = postId;
   data.downloadLabel = label;
+  data.downloadStatus = status;
   data.downloadCancelable = String(cancelable);
   const hadRing = data.downloadPhase !== undefined;
   if (previous !== iconState || hadRing !== Boolean(progress)) {
@@ -88,6 +92,11 @@ export function updateDownloadButton(button: HTMLElement, postId: string): void 
     button.style.removeProperty('--dmh-remaining');
   }
   localizeAttribute(button, 'aria-label', label);
+  if (cancelable) localizeAttribute(button, 'aria-description', status);
+  else {
+    button.removeAttribute('aria-description');
+    button.removeAttribute('data-i18n-aria-description');
+  }
   localizeAttribute(button, 'data-dmh-tooltip', label);
 }
 

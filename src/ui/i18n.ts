@@ -256,6 +256,9 @@ export const english: Record<string, string> = {
   '正在取消…': 'Canceling…',
   '请在浏览器下载列表中取消': 'Cancel in browser downloads',
   '取消下载 #{id}': 'Cancel download #{id}',
+  '取消下载': 'Cancel download',
+  '取消下载 · {percent}%': 'Cancel download · {percent}%',
+  '取消排队': 'Remove from queue',
   '另有 {count} 个任务': '{count} more',
   '点击图标查看下载管理': 'Manage downloads',
   '已处理 {done}/{total}': 'Processed {done}/{total}',
@@ -523,7 +526,7 @@ export function refreshLocalizedDom(root: HTMLElement): void {
       if (first?.nodeType === 3) first.textContent = text;
       else element.textContent = text;
     }
-    for (const attribute of ['aria-label', 'title', 'placeholder', 'data-dmh-tooltip']) {
+    for (const attribute of ['aria-label', 'aria-description', 'title', 'placeholder', 'data-dmh-tooltip']) {
       const source = element.getAttribute(`data-i18n-${attribute}`);
       if (source !== null) element.setAttribute(attribute, t(source));
     }

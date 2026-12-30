@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
-  historyStartup,
+  historyStartup, cancelButton, cancelButtonEn: cancelButton,
   viewerSwipe, tagSelection, templatesEn: templates,
   ...Object.fromEntries(mirrors.map(host => [host, mirror])),
   sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
@@ -1150,6 +1150,49 @@ async function touchBadges({ page, click, el }) {
   await click('notice-tasks');
   await page.locator('[data-dmh-dismiss-failed="1"]').click();
   assert(await arrow.isVisible());
+}
+
+async function cancelButton({ page, click, el, name }) {
+  await click('download-manager-close');
+  await page.evaluate(() => {
+    const { app, appendCards } = window.fixture;
+    appendCards(app, app.posts.slice(0, 1), 0, () => {});
+    document.getElementById('dmh-grid').style.height = '320px';
+    document.querySelector('.dmh-card').style.height = '280px';
+  });
+  const card = page.locator('.dmh-card-download-button').first();
+  await page.evaluate(() => {
+    const { app, downloads } = window.fixture;
+    void downloads.downloadBatch(app.posts.map(post => ({ post, filename: post.id + '.jpg' })), true);
+  });
+  await card.hover();
+  await page.waitForFunction(() => window.requests.length === 1);
+  await page.evaluate(() => window.requests[0].onprogress({ loaded: 46, total: 100 }));
+  await page.locator('.dmh-card-download-button[data-download-caption="46%"]').waitFor();
+  const check = async (button, cancel) => {
+    assert(await button.locator('.dmh-progress-arc').isVisible());
+    assert.equal(await button.locator('.dmh-progress-cancel').isVisible(), cancel);
+    assert.equal(await button.locator('.dmh-progress-arrow').isVisible(), !cancel);
+    const label = name.endsWith('En') ? 'Cancel download · 46%' : '取消下载 · 46%';
+    assert.equal(await button.getAttribute('data-dmh-tooltip'), label);
+    assert.equal(await button.getAttribute('aria-label'), label);
+  };
+  await check(card, true);
+  await page.mouse.move(1, 1);
+  await check(card, false);
+  await page.evaluate(() => window.fixture.showViewer(window.fixture.app, 0));
+  const viewer = el('download');
+  await check(viewer, false);
+  await viewer.hover();
+  await check(viewer, true);
+  await page.mouse.move(1, 1);
+  await page.keyboard.press('Tab');
+  await viewer.focus();
+  assert(await viewer.evaluate(b => b.matches(':focus-visible')));
+  await check(viewer, true);
+  await viewer.press('Enter');
+  await page.waitForFunction(() => !window.fixture.downloads.isDownloading('1'));
+  assert.equal(await viewer.getAttribute('data-download-icon-state'), 'idle');
 }
 
 async function repeatDownloads({ page, click, el }) {

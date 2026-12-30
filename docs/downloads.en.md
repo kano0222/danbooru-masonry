@@ -4,6 +4,8 @@
 
 Open **Download manager** in the toolbar. Its three tabs are **Download tasks**, **Download history**, and **Download settings**. Use **Download tasks** to check progress, cancel tasks, or retry failures.
 
+Click the download button again on a thumbnail or in the viewer to remove that image from the queue or cancel its download. Other images continue downloading. When cancellation is available, hovering or focusing the button with the keyboard shows a red × inside the progress ring. You can’t cancel during the final save. If your userscript manager can’t abort the request, use the browser’s downloads list. Cancel ZIP jobs as a whole in **Download tasks**.
+
 ![Offline demo of download settings, filename templates, task progress, and history search](images/download-settings-en.png)
 
 ## Single and batch downloads

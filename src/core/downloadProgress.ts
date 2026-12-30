@@ -51,6 +51,14 @@ export class DownloadTracker {
     this.schedule(Math.max(0, 120 - (performance.now() - this.lastUpdate)));
   };
 
+  setBrowserCancelOnly() {
+    if (this.stopped) return;
+    this.browserCancelOnly = true;
+    // 取消能力不受进度节流影响，避免在首个进度通知前仍显示取消按钮。
+    if (this.canceling) this.setCanceling(false);
+    else this.notify();
+  }
+
   setCanceling(value: boolean) {
     if (this.stopped) return;
     clearTimeout(this.timer);
