@@ -396,7 +396,15 @@ export function downloadPost(
     showSnackbar(archive.phase === 'packed' ? '等待压缩包保存' : archive.phase === 'waitingZip' ? '等待打包' : '正在打包');
     return;
   }
-  if (downloads.isDownloading(post.id) || downloads.isQueued(post.id)) return;
+  // 下载按钮兼作取消开关：进行中或排队时再次点击只取消本条。
+  if (downloads.isDownloading(post.id)) {
+    downloads.cancelDownload(post.id);
+    return;
+  }
+  if (downloads.isQueued(post.id)) {
+    downloads.cancelQueued(post.id);
+    return;
+  }
   const alreadyDownloaded = downloads.has(post.id);
   const name = buildDownloadFilename(post, filenameTemplates);
   if (alreadyDownloaded) downloadNotice(t('已下载过，正在重新下载'));
