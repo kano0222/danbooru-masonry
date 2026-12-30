@@ -44,6 +44,8 @@ export function updateDownloadButton(button: HTMLElement, postId: string): void 
   const archive = downloads.archiveProgress(postId);
   const queued = !archive && downloads.isQueued(postId);
   const loading = !!archive || queued || downloads.isDownloading(postId);
+  const task = !archive && !queued && loading ? downloads.getDownloadTask(postId) : undefined;
+  const cancelable = queued || (!!task && !task.canceling && !task.browserCancelOnly && task.progress.phase !== 'saving');
   const failed = !loading && downloads.failures.has(postId);
   const downloaded = !loading && !failed && downloads.has(postId);
   const iconState = downloaded ? 'downloaded' : loading ? 'loading' : failed ? 'failed' : 'idle';
@@ -58,9 +60,11 @@ export function updateDownloadButton(button: HTMLElement, postId: string): void 
   }
   const previous = data.downloadIconState;
   if (data.downloadPostId === postId && previous === iconState &&
-      data.downloadPhase === progress?.phase && data.downloadLabel === label) return;
+      data.downloadPhase === progress?.phase && data.downloadLabel === label &&
+      data.downloadCancelable === String(cancelable)) return;
   data.downloadPostId = postId;
   data.downloadLabel = label;
+  data.downloadCancelable = String(cancelable);
   const hadRing = data.downloadPhase !== undefined;
   if (previous !== iconState || hadRing !== Boolean(progress)) {
     const card = data.cardAction === 'download';

@@ -242,6 +242,10 @@ export function installStyles(): void {
     .dmh-download-loading:not([data-download-caption]) .dmh-progress-arc { transform: none; animation: dmh-download-spin .85s linear infinite; }
     .dmh-progress-convert, [data-download-phase]:is([data-download-phase="converting"],[data-download-phase="finalizing"],[data-download-phase="extracting"]) .dmh-progress-arrow { display: none; }
     :is([data-download-phase="converting"],[data-download-phase="finalizing"],[data-download-phase="extracting"]) .dmh-progress-convert { display: block; }
+    #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) .dmh-progress-cancel { display: none; color: var(--dmh-danger); }
+    #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) [data-download-phase].dmh-download-loading[data-download-cancelable="true"]:is(:hover,:focus-visible) { cursor: pointer; }
+    #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) [data-download-phase].dmh-download-loading[data-download-cancelable="true"]:is(:hover,:focus-visible) svg > :not(.dmh-progress-cancel) { display: none; }
+    #dmh-app :is(.dmh-card-actions,.dmh-viewer-actions) [data-download-phase].dmh-download-loading[data-download-cancelable="true"]:is(:hover,:focus-visible) .dmh-progress-cancel { display: block; }
     @media (prefers-reduced-motion: reduce) {
       #dmh-app .dmh-download-loading .dmh-progress-arc { animation: none; transition: none; }
     }

@@ -91,6 +91,48 @@ it('shows queued batch candidates with the loading ring before their turn', () =
   expect(card.element.innerHTML).toBe(icons.cardDownload);
 });
 
+it('shows the cancel cross only while a loading button can cancel its task', () => {
+  const card = button();
+  const archive = vi.spyOn(downloads, 'archiveProgress').mockReturnValue(undefined);
+  const queued = vi.spyOn(downloads, 'isQueued').mockReturnValue(false);
+  const downloading = vi.spyOn(downloads, 'isDownloading').mockReturnValue(true);
+  vi.spyOn(downloads, 'getDownloadProgress').mockReturnValue({ phase: 'downloading', percent: 40 });
+  const active = {
+    id: '1', batch: false, filename: '1.png', progress: { phase: 'downloading' as const },
+    canceling: false, browserCancelOnly: false, cancel: () => true,
+  };
+  const task = vi.spyOn(downloads, 'getDownloadTask').mockReturnValue(active);
+
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCancelable).toBe('true');
+  expect(card.element.innerHTML).toBe(icons.downloadProgress);
+  expect(icons.downloadProgress).toContain('class="dmh-progress-cancel"');
+  expect(icons.downloadProgress).toContain('d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"');
+
+  task.mockReturnValue({ ...active, progress: { phase: 'saving' } });
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCancelable).toBe('false');
+
+  task.mockReturnValue({ ...active, canceling: true });
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCancelable).toBe('false');
+
+  task.mockReturnValue({ ...active, browserCancelOnly: true });
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCancelable).toBe('false');
+
+  archive.mockReturnValue({ phase: 'packing' });
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.archiveBusy).toBe('true');
+  expect(card.element.dataset.downloadCancelable).toBe('false');
+
+  archive.mockReturnValue(undefined);
+  downloading.mockReturnValue(false);
+  queued.mockReturnValue(true);
+  updateDownloadButton(card.element, '1');
+  expect(card.element.dataset.downloadCancelable).toBe('true');
+});
+
 it('updates remounted cards and the current viewer with the panel closed, including failure and retry', async () => {
   const dialog = { open: false, addEventListener: vi.fn(), querySelectorAll: vi.fn(() => []) };
   let card = button();
