@@ -18,7 +18,7 @@ export default defineConfig({
           en: 'Danbooru Masonry — Enhanced Browsing and Tag Translation',
         },
         namespace: 'https://github.com/kano0222',
-        version: '0.8.3',
+        version: '0.8.4',
         author: 'kano0222',
         license: 'MIT',
         description: {
