@@ -18,7 +18,7 @@ const fake = vi.hoisted(() => {
     DirectoryAccessError,
     downloads: {
       directoryName: '', directoryRestoreFailed: false, ugoiraSettings: {},
-      records: [] as Array<{ id: string; downloadedAt: number }>,
+      records: [] as Array<{ id: string; downloadedAt: number; filename?: string }>,
       ready: vi.fn(async () => {}),
       prepareDirectory: vi.fn(async () => {}),
       requireHistory: vi.fn(async () => {}),
@@ -238,5 +238,39 @@ describe('download recovery with multiple queues', () => {
     expect(typeof secondName === 'function' ? secondName() : secondName).toBe('second-2');
     expect(recovery.pending).toBe(false);
     expect(showSnackbar).not.toHaveBeenCalled();
+  });
+
+  it('does not treat a record that existed at task start as a new success even when its timestamp is later', async () => {
+    const { storage, elements, state } = setup(['2']);
+    const baseline = { downloadedAt: 5000, filename: 'old-2.jpg' };
+    checkpointSingles(storage, {
+      ...singleQueue(['2']), created: 1000, known: { '2': baseline },
+    }, vi.fn());
+    fake.downloads.records = [{ id: '2', ...baseline }];
+    const recovery = bindDownloadRecovery(state, vi.fn());
+
+    elements.get('dmh-recovery-start')!.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(fake.downloads.resumeSingles).toHaveBeenCalledTimes(1));
+    const [snapshot, items] = fake.downloads.resumeSingles.mock.calls[0];
+    expect(snapshot).toMatchObject({ ids: ['2'], created: 1000, known: { '2': baseline } });
+    expect(items.map(item => item.post.id)).toEqual(['2']);
+    expect(recovery.pending).toBe(false);
+    expect(showSnackbar).not.toHaveBeenCalled();
+  });
+
+  it('treats a changed record as a new success even when its timestamp is not later than task start', async () => {
+    const { storage, elements, state } = setup(['2']);
+    checkpointSingles(storage, {
+      ...singleQueue(['2']), created: 1000, known: { '2': { downloadedAt: 5000, filename: 'old-2.jpg' } },
+    }, vi.fn());
+    // 时钟回拨：本次成功记录时间早于任务开始时间，但内容已与开始时不同。
+    fake.downloads.records = [{ id: '2', downloadedAt: 900, filename: 'new-2.jpg' }];
+    const recovery = bindDownloadRecovery(state, vi.fn());
+
+    elements.get('dmh-recovery-start')!.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(recovery.pending).toBe(false));
+    expect(readSingleQueues(storage)).toEqual([]);
+    expect(fake.downloads.resumeSingles).not.toHaveBeenCalled();
+    expect(showSnackbar).toHaveBeenCalledWith('待恢复的图片已全部保存或正在下载，无需继续。');
   });
 });

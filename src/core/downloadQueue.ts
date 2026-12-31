@@ -11,10 +11,17 @@ const CURSOR = KEY + '.cursor';
 
 export type SavedQueueMode = 'batch' | 'single';
 
+export interface SavedDownloadBaseline {
+  downloadedAt: number;
+  filename: string;
+}
+
 export interface SavedQueue {
   mode?: SavedQueueMode;
   /** 单张恢复记录的唯一标识；每次手动下载各占一条记录。 */
   token?: string;
+  /** 任务开始时该 ID 已有的下载记录快照；null 表示开始时没有记录。 */
+  known?: Record<string, SavedDownloadBaseline | null>;
   ids: string[];
   active: string | null;
   created: number;
@@ -43,9 +50,20 @@ export interface SingleQueueCheckpoint {
   clear(): void;
 }
 
+function validKnownRecords(known: unknown): boolean {
+  if (known === undefined) return true;
+  if (!known || typeof known !== 'object' || Array.isArray(known)) return false;
+  return Object.entries(known).every(([id, baseline]) => /^[1-9]\d*$/.test(id) && (baseline === null || (
+    !!baseline && typeof baseline === 'object' &&
+    Number.isSafeInteger((baseline as SavedDownloadBaseline).downloadedAt) &&
+    (baseline as SavedDownloadBaseline).downloadedAt >= 0 &&
+    typeof (baseline as SavedDownloadBaseline).filename === 'string')));
+}
+
 function validSavedQueue(data: SavedQueue): boolean {
   return !!data && (data.mode === undefined || data.mode === 'batch' || data.mode === 'single') &&
     (data.token === undefined || (typeof data.token === 'string' && /^[\w.-]{1,64}$/.test(data.token))) &&
+    validKnownRecords(data.known) &&
     Array.isArray(data.ids) && data.ids.length > 0 &&
     data.ids.every(id => typeof id === 'string' && /^[1-9]\d*$/.test(id)) &&
     new Set(data.ids).size === data.ids.length &&

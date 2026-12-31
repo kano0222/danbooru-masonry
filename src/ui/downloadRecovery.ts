@@ -1,10 +1,20 @@
 import type { AppState } from '../core/state';
-import { DirectoryAccessError, downloads, type DownloadBatchItem } from '../core/downloads';
+import { DirectoryAccessError, downloads, type DownloadBatchItem, type DownloadRecord } from '../core/downloads';
 import { checkpointQueue, discardQueues, pendingQueues, readQueue, restorePosts, type SavedQueue } from '../core/downloadQueue';
 import { buildDownloadFilename, showSnackbar } from '../core/viewer';
 import { localizeText, textMarkup, t } from './i18n';
 import { byId } from '../utils/dom';
 import { notifyBatch } from './downloadNotice';
+
+// 优先与任务开始时的记录快照比较，避免旧成功记录因时间戳偏斜被当成这次的新成功。
+function savedDuringTask(queue: SavedQueue, record: DownloadRecord): boolean {
+  if (queue.known && Object.hasOwn(queue.known, record.id)) {
+    const baseline = queue.known[record.id];
+    if (!baseline) return true;
+    return record.downloadedAt !== baseline.downloadedAt || record.filename !== baseline.filename;
+  }
+  return record.downloadedAt > queue.created;
+}
 
 export function recoveryMarkup() {
   return `<section id="dmh-recovery" class="dmh-settings-group" aria-labelledby="dmh-recovery-title" hidden>
@@ -98,7 +108,7 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       const saved = new Set<string>();
       if (queue.includeSaved) {
         for (const record of downloads.records) {
-          if (record.downloadedAt > queue.created) saved.add(record.id);
+          if (savedDuringTask(queue, record)) saved.add(record.id);
         }
       }
       const items = posts.filter(post => !downloads.isDownloading(post.id) && !saved.has(post.id) &&

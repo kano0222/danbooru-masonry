@@ -2404,8 +2404,10 @@ describe('DownloadManager single download recovery', () => {
     });
     await vi.waitFor(() => expect(gm.calls).toHaveLength(2));
     expect(readSingleQueues(storage)).toMatchObject([
-      { ids: ['1'], created: 1000, templates: { danbooru: 'first-{postid}' }, settings: { format: 'gif' } },
-      { ids: ['2'], created: 2000, templates: { danbooru: 'second-{postid}' }, settings: { format: 'webm' } },
+      { ids: ['1'], created: 1000, templates: { danbooru: 'first-{postid}' }, settings: { format: 'gif' },
+        known: { '1': null } },
+      { ids: ['2'], created: 2000, templates: { danbooru: 'second-{postid}' }, settings: { format: 'webm' },
+        known: { '2': { downloadedAt: 1500, filename: 'old-2.png' } } },
     ]);
     gm.calls[0].onload?.();
     gm.calls[1].onload?.();

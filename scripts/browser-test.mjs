@@ -1332,13 +1332,15 @@ async function singleMetadata({ page, click, el }) {
     document.querySelector('.dmh-card[data-id="1"] .dmh-card-download-button').click();
   });
   await page.waitForFunction(() => window.requests.length === 1);
-  // A 还在下载时，B 已有成功记录，随后切换模板和动图设置手动重下 B。
-  await page.evaluate(() => {
+  // A 还在下载时，B 已有成功记录（模拟时间戳晚于本次重下开始），随后切换模板和动图设置手动重下 B。
+  const oldSavedAt = await page.evaluate(() => {
     const { app, downloads } = window.fixture;
-    downloads.upsertRecord({ id: '2', filename: 'old-2.jpg', downloadedAt: Date.now(), url: app.posts[1].fileUrl });
+    const downloadedAt = Date.now() + 60000;
+    downloads.upsertRecord({ id: '2', filename: 'old-2.jpg', downloadedAt, url: app.posts[1].fileUrl });
     app.downloadFilenameTemplates.danbooru = 'second-{postid}';
     downloads.ugoiraSettings.format = 'webm';
     document.querySelector('.dmh-card[data-id="2"] .dmh-card-download-button').click();
+    return downloadedAt;
   });
   await page.waitForFunction(() => window.requests.length === 2);
   const saved = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), singleKey);
@@ -1347,16 +1349,17 @@ async function singleMetadata({ page, click, el }) {
   assert.deepEqual(saved.map(queue => queue.templates.danbooru), ['first-{postid}', 'second-{postid}']);
   assert.deepEqual(saved.map(queue => queue.settings.format), ['gif', 'webm']);
   assert(saved[1].created >= saved[0].created);
-  const retryCreated = saved[1].created;
+  assert(oldSavedAt > saved[1].created);
+  assert.deepEqual(saved[1].known, { '2': { downloadedAt: oldSavedAt, filename: 'old-2.jpg' } });
 
   await reload();
   assert(await el('recovery').isVisible());
   assert.equal(await page.evaluate(() => window.requests.length), 0);
-  // 刷新后 B 旧成功记录仍在历史中；时间恰好等于本次重下开始时间，不能算这次已完成。
-  await page.evaluate(created => {
+  // 刷新后 B 旧成功记录仍在历史中，时间戳晚于本次重下开始；快照未变化，不能算这次已完成。
+  await page.evaluate(savedAt => {
     const { app, downloads } = window.fixture;
-    downloads.upsertRecord({ id: '2', filename: 'old-2.jpg', downloadedAt: created, url: app.posts[1].fileUrl });
-  }, retryCreated);
+    downloads.upsertRecord({ id: '2', filename: 'old-2.jpg', downloadedAt: savedAt, url: app.posts[1].fileUrl });
+  }, oldSavedAt);
   await click('recovery-start');
   await page.waitForFunction(() => window.requests.length === 2);
   const resumed = await page.evaluate(() => window.requests.map(request => ({ name: request.name, url: request.url })));

@@ -546,6 +546,11 @@ export class DownloadManager {
     }
   }
 
+  private downloadBaseline(id: string): { downloadedAt: number; filename: string } | null {
+    const record = this.records.find(item => item.id === id);
+    return record ? { downloadedAt: record.downloadedAt, filename: record.filename } : null;
+  }
+
   private trackSingle(id: string, recovery: SingleRecoveryOptions, settings: UgoiraConvertSettings): void {
     if (!id) return;
     this.bindUnload();
@@ -570,6 +575,7 @@ export class DownloadManager {
         : {
           mode: 'single', ids: [], active: null, created: this.now(), total: 0, completed: 0,
           includeSaved: true, templates: { ...recovery.templates }, settings: { ...settings },
+          known: { [id]: this.downloadBaseline(id) },
         };
       const checkpoint = checkpointSingles(storage, queue, recovery.unavailable ?? (() => {}));
       // 同一次恢复的并发条目共用刚生成的标识。
