@@ -253,6 +253,18 @@ export function installStyles(): void {
     @media (prefers-reduced-motion: reduce) {
       #dmh-app .dmh-download-loading .dmh-progress-arc { animation: none; transition: none; }
     }
+    #dmh-download-manager-open[data-recovery]::before {
+      content: ''; position: absolute; top: 1px; right: 0; width: 9px; height: 9px;
+      border-radius: 50%; background: var(--dmh-accent); box-shadow: 0 0 0 2px var(--dmh-surface);
+    }
+    #dmh-download-manager-open[data-recovery="with-failures"]::before { left: 0; right: auto; }
+    #dmh-recovery[hidden] { display: none; }
+    #dmh-recovery {
+      flex-flow: row wrap; align-items: center; justify-content: space-between;
+      background: var(--dmh-accent-soft); border-color: var(--dmh-accent-muted);
+    }
+    #dmh-recovery .dmh-recovery-info { display: grid; gap: 5px; min-width: 0; }
+    #dmh-recovery p { margin: 0; }
     #dmh-download-failure-badge { position: absolute; top: -3px; right: -4px; min-width: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 10px; color: white; background: #b4232e; font-size: 11px; font-weight: 700; line-height: 18px; pointer-events: none; }
     #dmh-download-failure-badge[hidden], #dmh-download-failures[hidden], #dmh-archive-failure[hidden] { display: none; }
     #dmh-download-manager-open .dmh-manager-ring,

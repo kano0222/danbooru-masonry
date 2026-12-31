@@ -409,7 +409,11 @@ export function downloadPost(
   const name = buildDownloadFilename(post, filenameTemplates);
   if (alreadyDownloaded) downloadNotice(t('已下载过，正在重新下载'));
   // 手动点击始终请求保存。初始化期间恢复的旧记录只影响提示，不能吞掉这次点击。
-  const task = downloads.redownload(post, name);
+  const task = downloads.redownload(post, name, {
+    templates: filenameTemplates,
+    unavailable: typeof document === 'undefined'
+      ? undefined : () => showSnackbar(t('无法暂存队列，刷新后将无法恢复。')),
+  });
   void task.then(result => {
     if (result === 'downloaded') notifyFile(post.id);
   }).catch((error: unknown) => {

@@ -95,6 +95,7 @@ If you installed a separate beta script, export your download history from the b
 
 - **Single images** — Click the download button on a thumbnail or in the viewer. Click again to remove that image from the queue or cancel its download when supported. A green check means the post is in your history. You can download it again. Canceling a retry hides the failure icon but keeps the original failure in **Download tasks**.
 - **Multiple images** — Choose **Select images** in the toolbar, then **Download** to save files individually or ▾ → **Download as ZIP**.
+- **Resume downloads** — After refreshing the same tab, open **Download manager → Download tasks** to [resume single downloads, retries or individual-file batches](docs/downloads.en.md#resume-after-a-refresh).
 - **Manage downloads** — Open **Download manager** to check progress, retry failed tasks, search or back up history, or change the destination. If the original is unavailable, the script never substitutes a preview.
 
 ![Download manager demo showing batch options, animation formats, filename templates, task progress, and history search](docs/images/download-settings-en.png)

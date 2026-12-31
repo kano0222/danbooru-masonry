@@ -11,6 +11,7 @@ import { escapeHtml } from '../utils/escape';
 import { icons } from './icons';
 import { attributeMarkup, textMarkup, localizeText, localizeAttribute, getLanguage, t } from './i18n';
 import { refreshDownloadButtons } from './downloadButtons';
+import { bindDownloadRecovery, recoveryMarkup } from './downloadRecovery';
 import { bindDownloadToolbar } from './downloadToolbar';
 import { bindDownloadTasks } from './downloadTasks';
 import { bindDownloadDirectory } from './downloadDirectory';
@@ -42,6 +43,7 @@ export function renderDownloadPanel(state?: AppState): string {
           </div>
           <button class="dmh-template-reset" id="dmh-edit-directory" type="button" aria-controls="dmh-download-pane-settings" ${attributeMarkup('aria-label', '修改保存位置')}>${textMarkup('修改')}</button>
         </div>
+        ${recoveryMarkup()}
         <div id="dmh-empty-tasks" hidden>
           ${icons.download}
           <strong>${textMarkup('尚无下载任务')}</strong>
@@ -303,6 +305,12 @@ export function bindDownloadPanel(state: AppState): void {
     setLabel('dmh-confirm-start', `打包 ${count} 张`);
     if (start) start.disabled = !count || !zipName?.value.trim() || downloads.batch.running || preparingBatch;
   };
+  const recovery = bindDownloadRecovery(state, preparing => {
+    preparingBatch = preparing;
+    selection.setBusy(directory.busy || preparing || downloads.batch.running, preparing);
+    render();
+  });
+  let hasRecovery = false;
   let failureLimit = FAILURE_PAGE_SIZE;
   let failureCount = -1;
   let archiveFailed = false;
@@ -333,7 +341,10 @@ export function bindDownloadPanel(state: AppState): void {
   // 角标与工具栏提示常驻，弹窗关闭时也要同步，用户才能看到失败数量。
   const updateFailureBadge = () => {
     const count = downloads.failures.size + Number(!!downloads.archiveFailure);
-    if (failureCount === count && archiveFailed === !!downloads.archiveFailure) return;
+    if (failureCount === count && archiveFailed === !!downloads.archiveFailure && hasRecovery === recovery.pending) return;
+    hasRecovery = recovery.pending;
+    if (hasRecovery) opener.dataset.recovery = count ? 'with-failures' : 'true';
+    else if (opener.dataset) delete opener.dataset.recovery;
     failureCount = count;
     archiveFailed = !!downloads.archiveFailure;
     failuresDirty = true;
@@ -343,7 +354,8 @@ export function bindDownloadPanel(state: AppState): void {
       badge.hidden = count === 0;
     }
     if (typeof opener.setAttribute === 'function') {
-      const label = archiveFailed ? `下载管理，${count} 个任务失败（含 ZIP）` : count ? `下载管理，${count} 张下载失败` : '下载管理';
+      const baseLabel = archiveFailed ? `下载管理，${count} 个任务失败（含 ZIP）` : count ? `下载管理，${count} 张下载失败` : hasRecovery ? '下载管理，有待恢复的队列' : '下载管理';
+      const label = hasRecovery && count ? `${baseLabel}，有待恢复的队列` : baseLabel;
       localizeAttribute(opener, 'aria-label', label);
       localizeAttribute(opener, 'data-dmh-tooltip', label);
     }
@@ -371,6 +383,7 @@ export function bindDownloadPanel(state: AppState): void {
     if (activeTab === 'manager') tasks?.render();
     renderFailures();
     const busy = preparingBatch || downloads.batch.running || directory.busy;
+    recovery.render(busy);
     const failedZip = downloads.archiveFailure;
     const failure = get('dmh-archive-failure');
     if (failure) failure.hidden = !failedZip;
@@ -393,7 +406,7 @@ export function bindDownloadPanel(state: AppState): void {
     const summary = get('dmh-queue-summary');
     if (summary) summary.hidden = !batch.running && !preparingBatch;
     const empty = get('dmh-empty-tasks');
-    if (empty) empty.hidden = batch.running || preparingBatch || downloads.hasActiveDownloads ||
+    if (empty) empty.hidden = recovery.pending || batch.running || preparingBatch || downloads.hasActiveDownloads ||
       !!failedZip || downloads.failures.size > 0;
     if (stop) stop.hidden = !batch.running;
     const status = get('dmh-batch-status');
@@ -435,7 +448,7 @@ export function bindDownloadPanel(state: AppState): void {
   opener.addEventListener('click', () => {
     delete dialog.dataset.previewTransition;
     history.reopen();
-    if (downloads.batch.running || downloads.getDownloadTasks(0).active.length) {
+    if (recovery.pending || downloads.batch.running || downloads.getDownloadTasks(0).active.length) {
       selectTab('manager');
       if (content) content.scrollTop = 0;
     }
@@ -472,6 +485,13 @@ export function bindDownloadPanel(state: AppState): void {
   });
   const batch = (zip?: { name: string; saved: boolean; posts: Post[]; scope: DownloadScope }) => {
     if (directory.busy || preparingBatch || downloads.batch.running) return;
+    if (!zip && recovery.pending) {
+      selectTab('manager');
+      if (!dialog.open) dialog.showModal();
+      render();
+      get('dmh-download-tab-manager')?.focus();
+      return;
+    }
     const source = state.posts;
     const includeSaved = zip?.saved ?? !state.skipDownloaded;
     const scope = zip?.scope ?? selection.scope;
@@ -536,7 +556,7 @@ export function bindDownloadPanel(state: AppState): void {
           post, filename: zip ? buildDownloadFilename(post, templates) : () => buildDownloadFilename(post, templates),
         }));
         if (saved && includeSaved) downloadNotice(t(`下载 ${items.length} 张 · ${saved} 张曾下载过`));
-        const queue = zip ? downloads.downloadArchive(items, zip.name, zip.saved) : downloads.downloadBatch(items, includeSaved);
+        const queue = zip ? downloads.downloadArchive(items, zip.name, zip.saved) : recovery.submit(items, includeSaved);
         const archive = downloads.archive;
         preparingBatch = false;
         selection.setBusy(downloads.batch.running);
@@ -709,7 +729,10 @@ export function bindDownloadPanel(state: AppState): void {
     const id = button.getAttribute('data-dmh-retry-failed') || '';
     if (!id || downloads.isDownloading(id) || downloads.isQueued(id) || !downloads.failures.has(id)) return;
     run(async () => {
-      if (await downloads.retryFailed(id) === 'downloaded') notifyFile(id);
+      if (await downloads.retryFailed(id, {
+        templates: state.downloadFilenameTemplates,
+        unavailable: () => showSnackbar(t('无法暂存队列，刷新后将无法恢复。')),
+      }) === 'downloaded') notifyFile(id);
       render();
     });
   });
