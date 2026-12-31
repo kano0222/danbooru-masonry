@@ -1,7 +1,7 @@
 import { SharedHistoryStore, sharedHistoryHost } from './sharedHistory';
 import { ArchiveLimitError, archiveName, DownloadArchive, DIRECTORY_ZIP_LIMIT } from './downloadArchive';
 import {
-  checkpointSingles, type QueueCheckpoint, type QueueStorage, type SavedQueue, type SingleQueueCheckpoint,
+  checkpointSingles, savedDuringTask, type QueueCheckpoint, type QueueStorage, type SavedQueue, type SingleQueueCheckpoint,
 } from './downloadQueue';
 import type { DownloadFilenameTemplates } from './state';
 import type { Post } from '../adapters/types';
@@ -486,7 +486,8 @@ export class DownloadManager {
   private unloading = false;
   private unloadBound = false;
   private readonly queuedIds = new Set<string>();
-  private readonly recordIds = new Set<string>();
+  private readonly recordsById = new Map<string, DownloadRecord>();
+  private historyLoaded = false;
   private readonly reservedNames = new Set<string>();
   private recordsRevision = 0;
   private directoryHandle: FsaDirectoryHandle | null = null;
@@ -546,9 +547,12 @@ export class DownloadManager {
     }
   }
 
-  private downloadBaseline(id: string): { downloadedAt: number; filename: string } | null {
-    const record = this.records.find(item => item.id === id);
-    return record ? { downloadedAt: record.downloadedAt, filename: record.filename } : null;
+  downloadBaselines(ids: string[]): SavedQueue['known'] {
+    if (!this.historyLoaded || this.needsHistoryReload) return undefined;
+    return Object.fromEntries(ids.map(id => {
+      const record = this.recordsById.get(id);
+      return [id, record ? { downloadedAt: record.downloadedAt, filename: record.filename } : null];
+    }));
   }
 
   private trackSingle(id: string, recovery: SingleRecoveryOptions, settings: UgoiraConvertSettings): void {
@@ -575,15 +579,24 @@ export class DownloadManager {
         : {
           mode: 'single', ids: [], active: null, created: this.now(), total: 0, completed: 0,
           includeSaved: true, templates: { ...recovery.templates }, settings: { ...settings },
-          known: { [id]: this.downloadBaseline(id) },
+          known: this.downloadBaselines([id]),
         };
       const checkpoint = checkpointSingles(storage, queue, recovery.unavailable ?? (() => {}));
       // 同一次恢复的并发条目共用刚生成的标识。
       if (previous) previous.token = queue.token;
       active = { queue, checkpoint };
-      this.singleQueues.set(queue.token!, active);
+      if (!previous && !this.historyLoaded) {
+        // 先保留点击记录，历史就绪后再区分已有记录和本次保存。
+        void this.ready().then(() => {
+          if (queue.ids.includes(id) && !checkpoint.closed) {
+            queue.known = this.downloadBaselines([id]);
+            checkpoint.refresh();
+          }
+        }, () => {});
+      }
     }
     active.checkpoint.add(id);
+    this.singleQueues.set(active.queue.token!, active);
   }
 
   private finishSingle(id: string, completed: boolean): void {
@@ -599,21 +612,21 @@ export class DownloadManager {
 
   has(id: string): boolean {
     const key = normalizeId(id);
-    return !!key && this.recordIds.has(key);
+    return !!key && this.recordsById.has(key);
   }
 
   private setRecords(records: DownloadRecord[]): void {
     this.recordsRevision += 1;
     this.records = records;
-    this.recordIds.clear();
-    for (const record of records) this.recordIds.add(record.id);
+    this.recordsById.clear();
+    for (const record of records) this.recordsById.set(record.id, record);
     // 历史恢复/导入/跨标签同步得到的新记录说明这些图片已在磁盘上，移除对应失败。
     this.pruneFailures();
   }
 
   private upsertRecord(record: DownloadRecord): void {
     const { id, downloadedAt } = record;
-    if (this.recordIds.has(id)) {
+    if (this.recordsById.has(id)) {
       const old = this.records.findIndex(item => item.id === id);
       if (old >= 0) this.records.splice(old, 1);
     }
@@ -621,7 +634,7 @@ export class DownloadManager {
     let index = 0;
     while (index < this.records.length && this.records[index].downloadedAt > downloadedAt) index++;
     this.records.splice(index, 0, record);
-    this.recordIds.add(id);
+    this.recordsById.set(id, record);
     this.recordsRevision++;
     this.removeFailure(id, 'completed');
     this.notify({ postId: id, history: true, record });
@@ -631,7 +644,7 @@ export class DownloadManager {
   private pruneFailures(): void {
     if (this.failures.size === 0) return;
     for (const id of [...this.failures.keys()]) {
-      if (this.recordIds.has(id) && !this.failures.get(id)?.retrySaved) this.removeFailure(id, 'completed');
+      if (this.recordsById.has(id) && !this.failures.get(id)?.retrySaved) this.removeFailure(id, 'completed');
     }
   }
 
@@ -809,6 +822,7 @@ export class DownloadManager {
   private async initialize(): Promise<void> {
     this.startChannel();
     await this.reloadHistory();
+    this.historyLoaded = true;
     await this.restoreDirectory();
   }
 
@@ -907,7 +921,7 @@ export class DownloadManager {
   download(
     post: Post,
     filename: DownloadBatchItem['filename'],
-    options: { force?: boolean; settings?: UgoiraConvertSettings; recovery?: SingleRecoveryOptions } = {},
+    options: { force?: boolean; settings?: UgoiraConvertSettings; previous?: SavedQueue; recovery?: SingleRecoveryOptions } = {},
   ): Promise<'downloaded' | 'skipped'> {
     const id = normalizeId(post?.id);
     if (!id) return Promise.reject(new Error('帖子缺少 ID，无法下载。'));
@@ -925,7 +939,8 @@ export class DownloadManager {
     const recovery = options.recovery;
     if (recovery) this.trackSingle(id, recovery, options.settings ?? this.ugoiraSettings);
     let completed = false;
-    const task = this.runDownload(post, id, filename, tracker, options.force === true, controller.signal, options.settings)
+    const task = this.runDownload(post, id, filename, tracker, options.force === true, controller.signal, options.settings,
+      recovery?.previous ?? options.previous)
       .then(result => {
         completed = result === 'downloaded';
         return result;
@@ -981,17 +996,17 @@ export class DownloadManager {
    * 重试一条失败记录：复用 download 流程。失败记录会保留到真正成功为止；
    * 若没有对应的失败记录则 reject。
    */
-  retryFailed(id: string): Promise<'downloaded' | 'skipped'> {
+  retryFailed(id: string, recovery?: SingleRecoveryOptions): Promise<'downloaded' | 'skipped'> {
     const key = normalizeId(id);
     const failure = key ? this.failures.get(key) : undefined;
     if (!failure) return Promise.reject(new Error('没有可重试的下载失败。'));
-    return this.download(failure.post, failure.filename, { force: failure.retrySaved });
+    return this.download(failure.post, failure.filename, { force: failure.retrySaved, recovery });
   }
 
   /** 串行执行批量下载。单项失败继续执行，不中断整个队列。 */
   async downloadBatch(
     items: DownloadBatchItem[], includeSaved = false,
-    options: { checkpoint?: QueueCheckpoint; settings?: UgoiraConvertSettings } = {},
+    options: { checkpoint?: QueueCheckpoint; settings?: UgoiraConvertSettings; previous?: SavedQueue } = {},
   ): Promise<void> {
     if (this.directoryRestoreFailed) await this.ready();
     if (this.directoryRestoreFailed) throw new DirectoryAccessError(DIRECTORY_RESTORE_ERROR);
@@ -1005,6 +1020,7 @@ export class DownloadManager {
         if (includeSaved || !this.has(id)) this.queuedIds.add(id);
       }
     }
+    if (options.checkpoint) this.bindUnload();
     this.checkpoint = options.checkpoint;
     this.batch.running = true;
     this.batch.total = items.length;
@@ -1031,7 +1047,9 @@ export class DownloadManager {
         this.batchItemId = id || null;
         this.checkpoint?.start(id, this.batch.completed);
         try {
-          const result = await this.download(item.post, item.filename, { force: includeSaved, settings: options.settings });
+          const result = await this.download(item.post, item.filename, {
+            force: includeSaved, settings: options.settings, previous: options.previous,
+          });
           if (result === 'downloaded') {
             if (id) this.batchItemStates.set(id, 'completed');
             this.batch.completed += 1;
@@ -1040,6 +1058,8 @@ export class DownloadManager {
             this.batch.skipped += 1;
           }
         } catch (error) {
+          // 页面卸载引起的中断不能推进游标，也不能清空最后一项。
+          if (this.unloading && this.checkpoint && !this.batch.stopping) return;
           if (error instanceof HistoryReadError) throw error;
           if (isCanceledError(error)) {
             if (id) this.batchItemStates.set(id, 'canceled');
@@ -1200,7 +1220,7 @@ export class DownloadManager {
       if (revision === this.recordsRevision) this.applyHistory(result);
       else await this.queueSync('');
     } else {
-      this.applyHistory([...additions.filter(record => !this.recordIds.has(record.id)), ...this.records]);
+      this.applyHistory([...additions.filter(record => !this.recordsById.has(record.id)), ...this.records]);
     }
     this.notify({ history: true });
     this.afterHistoryChanged(undefined, result?.version);
@@ -1500,6 +1520,7 @@ export class DownloadManager {
     force = false,
     signal?: AbortSignal,
     settings = this.ugoiraSettings,
+    previous?: SavedQueue,
   ): Promise<'downloaded' | 'skipped'> {
     // 一次下载任务开始时固定转换设置；下载期间修改设置不影响本次任务。
     const ugoiraSettings = { ...settings };
@@ -1509,6 +1530,16 @@ export class DownloadManager {
     try {
       await this.ready();
       if (!force && this.batchItemId === id && this.needsHistoryReload) await this.requireHistory();
+      if (previous) {
+        // 恢复串行队列时，前一项下载期间其他标签可能已保存当前项。只读取本条记录。
+        const store = this.getStore();
+        const shared = store.get
+          ? await withTimeout(store.get(id), HISTORY_TIMEOUT_MS, RESTORE_TIMEOUT).catch(() => null)
+          : null;
+        const current = this.recordsById.get(id);
+        if ((current && (!force || savedDuringTask(previous, current))) ||
+            (shared && (!force || savedDuringTask(previous, shared)))) return 'skipped';
+      }
       signal?.throwIfAborted();
       if (this.has(id) && !force) {
         // 已在历史中：清除旧的失败标记，按跳过处理。

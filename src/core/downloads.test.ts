@@ -2315,6 +2315,56 @@ describe('DownloadManager single download recovery', () => {
     expect(readSingleQueues(storage)).toEqual([]);
   });
 
+  it('leaves the batch cursor on the interrupted item on pagehide', async () => {
+    const events = new EventTarget();
+    vi.stubGlobal('window', events);
+    const { manager, gm } = createManager();
+    const checkpoint = { start: vi.fn(), clear: vi.fn(), remove: vi.fn() };
+    const work = manager.downloadBatch(['1', '2'].map(id => ({ post: makePost({ id }), filename: id })), true, { checkpoint });
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    events.dispatchEvent(new Event('pagehide'));
+    gm.calls[0].onerror?.({ error: 'USER_CANCELED' });
+    await work;
+    expect(checkpoint.start.mock.calls).toEqual([['1', 0]]);
+    expect(checkpoint.clear).not.toHaveBeenCalled();
+    expect(manager.batch.canceled).toBe(0);
+  });
+
+  it('captures old history after startup and tracks a retry from the failure list', async () => {
+    const { storage } = createQueueStorage();
+    const { manager, gm, store } = createManager({ queueStorage: storage });
+    store.records.push({ id: '2', filename: 'old.jpg', downloadedAt: 10, url: 'https://cdn.donmai.us/2.jpg', source: '' });
+    const first = manager.redownload(makePost({ id: '2' }), 'new.jpg', { templates });
+    expect(readSingleQueues(storage)[0].known).toBeUndefined();
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    expect(readSingleQueues(storage)[0].known).toEqual({ '2': { downloadedAt: 10, filename: 'old.jpg' } });
+    gm.calls[0].onerror?.({ error: 'network' });
+    await expect(first).rejects.toThrow();
+    const retry = manager.retryFailed('2', { templates });
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(2));
+    expect(readSingleQueues(storage)).toMatchObject([{ ids: ['2'], templates }]);
+    gm.calls[1].onload?.();
+    await retry;
+    expect(readSingleQueues(storage)).toEqual([]);
+  });
+
+  it('skips a later resumed item saved by another tab while the first runs', async () => {
+    const { manager, gm, store } = createManager();
+    await manager.ready();
+    const previous: SavedQueue = {
+      ids: ['1', '2'], active: null, total: 2, completed: 0, created: 1000, includeSaved: true,
+      known: manager.downloadBaselines(['1', '2']), settings: DEFAULT_UGOIRA_CONVERT_SETTINGS, templates,
+    };
+    const work = manager.downloadBatch(previous.ids.map(id => ({ post: makePost({ id }), filename: id })), true, { previous });
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    store.records.push({ id: '2', filename: 'saved.jpg', downloadedAt: 1000, url: 'https://cdn.donmai.us/2.jpg', source: '' });
+    Object.assign(store, { get: async (id: string) => store.records.find(record => record.id === id) ?? null });
+    gm.calls[0].onload?.();
+    await work;
+    expect(gm.calls).toHaveLength(1);
+    expect(manager.batch.skipped).toBe(1);
+  });
+
   it('keeps recovery entries when page unload interrupts active single requests', async () => {
     const events = new EventTarget();
     vi.stubGlobal('window', events);

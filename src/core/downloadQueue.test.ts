@@ -62,8 +62,10 @@ describe('batch queue recovery', () => {
     const { checkpoint, read, data } = fixture();
     checkpoint.start('8', 0);
     expect(read()).toBeUndefined();
+    checkpoint.start('1', 0);
+    expect(read()?.active).toBe('1');
     const key = [...data.keys()][0];
-    data.set(key, JSON.stringify({ ...JSON.parse(data.get(key)!), ids: ['8', 'https://invalid.test/'] }));
+    data.set(key, JSON.stringify({ ...JSON.parse(data.get(key)!), ids: ['1', 'https://invalid.test/'] }));
     expect(read()).toBeUndefined();
   });
 
@@ -105,6 +107,16 @@ describe('single download recovery', () => {
     const checkpoint = checkpointSingles(storage, queue, unavailable);
     return { data, storage, queue, unavailable, checkpoint };
   }
+
+  it('does not replace a token left by another page at the same timestamp', () => {
+    const { storage, checkpoint, queue } = singleFixture();
+    const previous = { ...queue, ids: ['7'], total: 1 };
+    checkpointSingles(storage, previous, vi.fn());
+    checkpoint.add('8');
+    expect(readSingleQueues(storage).map(item => item.ids)).toEqual([['7'], ['8']]);
+    checkpoint.finish('8');
+    expect(readSingleQueues(storage)).toEqual([previous]);
+  });
 
   it('keeps concurrent single IDs in click order and removes each settled attempt', () => {
     const { storage, checkpoint, unavailable } = singleFixture();

@@ -343,7 +343,7 @@ export function bindDownloadPanel(state: AppState): void {
     const count = downloads.failures.size + Number(!!downloads.archiveFailure);
     if (failureCount === count && archiveFailed === !!downloads.archiveFailure && hasRecovery === recovery.pending) return;
     hasRecovery = recovery.pending;
-    if (hasRecovery && !count) opener.dataset.recovery = 'true';
+    if (hasRecovery) opener.dataset.recovery = count ? 'with-failures' : 'true';
     else if (opener.dataset) delete opener.dataset.recovery;
     failureCount = count;
     archiveFailed = !!downloads.archiveFailure;
@@ -354,7 +354,8 @@ export function bindDownloadPanel(state: AppState): void {
       badge.hidden = count === 0;
     }
     if (typeof opener.setAttribute === 'function') {
-      const label = archiveFailed ? `下载管理，${count} 个任务失败（含 ZIP）` : count ? `下载管理，${count} 张下载失败` : hasRecovery ? '下载管理，有待恢复的队列' : '下载管理';
+      const baseLabel = archiveFailed ? `下载管理，${count} 个任务失败（含 ZIP）` : count ? `下载管理，${count} 张下载失败` : hasRecovery ? '下载管理，有待恢复的队列' : '下载管理';
+      const label = hasRecovery && count ? `${baseLabel}，有待恢复的队列` : baseLabel;
       localizeAttribute(opener, 'aria-label', label);
       localizeAttribute(opener, 'data-dmh-tooltip', label);
     }
@@ -728,7 +729,10 @@ export function bindDownloadPanel(state: AppState): void {
     const id = button.getAttribute('data-dmh-retry-failed') || '';
     if (!id || downloads.isDownloading(id) || downloads.isQueued(id) || !downloads.failures.has(id)) return;
     run(async () => {
-      if (await downloads.retryFailed(id) === 'downloaded') notifyFile(id);
+      if (await downloads.retryFailed(id, {
+        templates: state.downloadFilenameTemplates,
+        unavailable: () => showSnackbar(t('无法暂存队列，刷新后将无法恢复。')),
+      }) === 'downloaded') notifyFile(id);
       render();
     });
   });

@@ -331,6 +331,8 @@ export const english: Record<string, string> = {
   '忽略下载失败': 'Dismiss failed download',
   '未找到该图片，可能已被删除。': 'Could not find this image. It may have been deleted.',
   '下载管理，{count} 个任务失败（含 ZIP）': '{count} failed (incl. ZIP)',
+  '下载管理，{count} 张下载失败，有待恢复的队列': '{count} failed, queue ready to resume',
+  '下载管理，{count} 个任务失败（含 ZIP），有待恢复的队列': '{count} failed (incl. ZIP), queue ready to resume',
   '下载管理，{count} 张下载失败': '{count} failed',
   '下载失败，点击重试': 'Retry',
   '重试': 'Retry',

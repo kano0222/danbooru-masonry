@@ -257,6 +257,7 @@ export function installStyles(): void {
       content: ''; position: absolute; top: 1px; right: 0; width: 9px; height: 9px;
       border-radius: 50%; background: var(--dmh-accent); box-shadow: 0 0 0 2px var(--dmh-surface);
     }
+    #dmh-download-manager-open[data-recovery="with-failures"]::before { left: 0; right: auto; }
     #dmh-recovery[hidden] { display: none; }
     #dmh-recovery {
       flex-flow: row wrap; align-items: center; justify-content: space-between;

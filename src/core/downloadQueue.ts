@@ -16,6 +16,16 @@ export interface SavedDownloadBaseline {
   filename: string;
 }
 
+// 优先与任务开始时的记录快照比较，避免旧成功记录因时间戳偏斜被当成这次的新成功。
+export function savedDuringTask(queue: SavedQueue, record: SavedDownloadBaseline & { id: string }): boolean {
+  if (queue.known && Object.hasOwn(queue.known, record.id)) {
+    const baseline = queue.known[record.id];
+    if (!baseline) return true;
+    return record.downloadedAt !== baseline.downloadedAt || record.filename !== baseline.filename;
+  }
+  return record.downloadedAt > queue.created;
+}
+
 export interface SavedQueue {
   mode?: SavedQueueMode;
   /** 单张恢复记录的唯一标识；每次手动下载各占一条记录。 */
@@ -45,6 +55,7 @@ export interface QueueCheckpoint {
 
 export interface SingleQueueCheckpoint {
   readonly closed: boolean;
+  refresh(): void;
   add(id: string): void;
   finish(id: string): void;
   clear(): void;
@@ -195,11 +206,17 @@ export function checkpointSingles(
   storage: QueueStorage, queue: SavedQueue, unavailable: () => void,
 ): SingleQueueCheckpoint {
   let closed = false;
-  const token = queue.token ?? nextSingleToken(queue.created);
+  let fresh = !queue.token;
+  let token = queue.token ?? nextSingleToken(queue.created);
   queue.token = token;
   const removeSelf = () => writeSingleQueues(storage, readSingleQueues(storage).filter(item => item.token !== token));
   const persist = () => {
     const queues = readSingleQueues(storage);
+    if (fresh) {
+      while (queues.some(item => item.token === token)) token = nextSingleToken(queue.created);
+      queue.token = token;
+      fresh = false;
+    }
     const index = queues.findIndex(item => item.token === token);
     if (queue.ids.length) {
       if (index >= 0) queues[index] = queue;
@@ -211,13 +228,14 @@ export function checkpointSingles(
     if (closed) return;
     try { action(); } catch {
       closed = true;
-      try { removeSelf(); } catch { /* 浏览器可能禁用了会话存储。 */ }
+      try { if (!fresh) removeSelf(); } catch { /* 浏览器可能禁用了会话存储。 */ }
       unavailable();
     }
   };
   if (queue.ids.length) write(persist);
   return {
     get closed() { return closed; },
+    refresh() { write(persist); },
     add(id) {
       if (closed || !id || queue.ids.includes(id)) return;
       queue.mode = 'single';

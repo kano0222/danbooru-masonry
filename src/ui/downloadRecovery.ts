@@ -1,20 +1,10 @@
 import type { AppState } from '../core/state';
-import { DirectoryAccessError, downloads, type DownloadBatchItem, type DownloadRecord } from '../core/downloads';
-import { checkpointQueue, discardQueues, pendingQueues, readQueue, restorePosts, type SavedQueue } from '../core/downloadQueue';
+import { DirectoryAccessError, downloads, type DownloadBatchItem } from '../core/downloads';
+import { checkpointQueue, discardQueues, pendingQueues, readQueue, restorePosts, savedDuringTask, type SavedQueue } from '../core/downloadQueue';
 import { buildDownloadFilename, showSnackbar } from '../core/viewer';
 import { localizeText, textMarkup, t } from './i18n';
 import { byId } from '../utils/dom';
 import { notifyBatch } from './downloadNotice';
-
-// 优先与任务开始时的记录快照比较，避免旧成功记录因时间戳偏斜被当成这次的新成功。
-function savedDuringTask(queue: SavedQueue, record: DownloadRecord): boolean {
-  if (queue.known && Object.hasOwn(queue.known, record.id)) {
-    const baseline = queue.known[record.id];
-    if (!baseline) return true;
-    return record.downloadedAt !== baseline.downloadedAt || record.filename !== baseline.filename;
-  }
-  return record.downloadedAt > queue.created;
-}
 
 export function recoveryMarkup() {
   return `<section id="dmh-recovery" class="dmh-settings-group" aria-labelledby="dmh-recovery-title" hidden>
@@ -70,6 +60,8 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       templates: previous?.templates ?? state.downloadFilenameTemplates,
       settings: previous?.settings ?? { ...downloads.ugoiraSettings },
     };
+    if (previous) snapshot.known = previous.known;
+    else if (includeSaved) snapshot.known = downloads.downloadBaselines(snapshot.ids);
     const unavailable = () => showSnackbar(t('无法暂存队列，刷新后将无法恢复。'));
     let checkpoint;
     try { checkpoint = checkpointQueue(sessionStorage, snapshot, unavailable); }
@@ -77,7 +69,7 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
     pending = pending.filter(queue => queue.mode === 'single');
     showQueue();
     try {
-      await downloads.downloadBatch(items, includeSaved, { checkpoint, settings: previous?.settings });
+      await downloads.downloadBatch(items, includeSaved, { checkpoint, settings: snapshot.settings, previous });
     } catch (error) {
       try {
         const failed = readQueue(sessionStorage);
@@ -98,8 +90,6 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
     try {
       await downloads.ready();
       controller.signal.throwIfAborted();
-      if (downloads.directoryName || downloads.directoryRestoreFailed) await downloads.prepareDirectory();
-      controller.signal.throwIfAborted();
       await downloads.requireHistory();
       const single = queue.mode === 'single';
       const collectSaved = () => {
@@ -116,6 +106,10 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       // 先按下载记录排除已确认保存的图片，不为它们读取帖子；提交下载前再核对一次记录变化。
       let saved = collectSaved();
       const ids = queue.ids.filter(id => !downloads.isDownloading(id) && !isSaved(id, saved));
+      if (ids.length && (downloads.directoryName || downloads.directoryRestoreFailed)) {
+        await downloads.prepareDirectory();
+        controller.signal.throwIfAborted();
+      }
       const posts = await restorePosts(ids, state.posts, state.adapter, controller.signal,
         index => message(`正在读取帖子 ${index}/${ids.length}`));
       saved = collectSaved();

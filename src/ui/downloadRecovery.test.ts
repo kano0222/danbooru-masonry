@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => {
     downloads: {
       directoryName: '', directoryRestoreFailed: false, ugoiraSettings: {},
       records: [] as Array<{ id: string; downloadedAt: number; filename?: string }>,
+      downloadBaselines: vi.fn(),
       ready: vi.fn(async () => {}),
       prepareDirectory: vi.fn(async () => {}),
       requireHistory: vi.fn(async () => {}),
@@ -109,6 +110,39 @@ afterEach(() => {
 });
 
 describe('download recovery with multiple queues', () => {
+  it('freezes settings and compares batch baselines even with skewed timestamps', async () => {
+    const { storage, elements, state } = setup(['1', '2']);
+    const old = { downloadedAt: 9999999999999, filename: 'old.jpg' };
+    fake.downloads.downloadBaselines.mockReturnValueOnce({ '1': old, '2': null });
+    const recovery = bindDownloadRecovery(state, vi.fn());
+    await recovery.submit(state.posts.map(post => ({ post, filename: post.id })), true);
+    const queue = readQueue(storage)!;
+    expect(queue.known).toEqual({ '1': old, '2': null });
+    const options = fake.downloads.downloadBatch.mock.calls[0][2] as { settings: unknown };
+    expect(options.settings).not.toBe(fake.downloads.ugoiraSettings);
+    expect(options.settings).toEqual(queue.settings);
+    fake.downloads.records = [{ id: '1', ...old }, { id: '2', downloadedAt: queue.created }];
+    const next = setup(['1', '2']);
+    checkpointQueue(next.storage, queue, vi.fn());
+    bindDownloadRecovery(next.state, vi.fn());
+    next.elements.get('dmh-recovery-start')!.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(fake.downloads.downloadBatch).toHaveBeenCalledTimes(2));
+    expect(fake.downloads.downloadBatch.mock.calls[1][0].map(item => item.post.id)).toEqual(['1']);
+    expect(elements.get('dmh-recovery')!.hidden).toBe(true);
+  });
+
+  it('clears saved groups without prompting for folder permission', async () => {
+    const { storage, elements, state } = setup(['1']);
+    checkpointSingles(storage, singleQueue(['1']), vi.fn());
+    fake.downloads.records = [{ id: '1', downloadedAt: 200 }];
+    fake.downloads.directoryName = 'blocked';
+    fake.downloads.prepareDirectory.mockRejectedValue(new Error('denied'));
+    const recovery = bindDownloadRecovery(state, vi.fn());
+    elements.get('dmh-recovery-start')!.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(recovery.pending).toBe(false));
+    expect(fake.downloads.prepareDirectory).not.toHaveBeenCalled();
+  });
+
   it('clears an all-saved single record and continues with the pending batch queue', async () => {
     const { storage, elements, state } = setup(['1', '2']);
     checkpointSingles(storage, singleQueue(['1']), vi.fn());

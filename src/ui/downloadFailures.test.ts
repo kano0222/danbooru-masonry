@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { AppState } from '../core/state';
+import { DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, type AppState } from '../core/state';
 import type { Post } from '../adapters/types';
 import { downloads } from '../core/downloads';
 import { openPostInViewer } from '../core/viewer';
@@ -100,6 +100,7 @@ function setup(): Harness {
   vi.stubGlobal('BroadcastChannel', undefined);
   vi.stubGlobal('indexedDB', undefined);
   const state = {
+    downloadFilenameTemplates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES },
     posts: [],
     adapter: { getPostUrl: (id: string) => `https://danbooru.donmai.us/posts/${id}` },
   } as unknown as AppState;
@@ -385,7 +386,9 @@ it('calls retryFailed for the clicked failure and keeps it in the list', async (
   harness.failureList.fire('click', { target: retryButton });
   await flush();
 
-  expect(retry).toHaveBeenCalledWith('7');
+  expect(retry).toHaveBeenCalledWith('7', {
+    templates: harness.state.downloadFilenameTemplates, unavailable: expect.any(Function),
+  });
   expect(downloads.failures.has('7')).toBe(true);
 });
 
@@ -406,7 +409,9 @@ it('keeps retry available while a batch download is running', async () => {
   };
   harness.failureList.fire('click', { target: retryButton });
   await flush();
-  expect(retry).toHaveBeenCalledWith('9');
+  expect(retry).toHaveBeenCalledWith('9', {
+    templates: harness.state.downloadFilenameTemplates, unavailable: expect.any(Function),
+  });
   downloads.batch.running = false;
 });
 

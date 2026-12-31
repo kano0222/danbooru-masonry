@@ -1579,7 +1579,12 @@ async function queueRecovery({ page, click, el, name }) {
     await task.catch(() => {});
   });
   assert.equal(await el('download-failure-badge').textContent(), '1');
-  assert.equal(await dot(), false);
+  const opener = el('download-manager-open');
+  assert.match(await opener.getAttribute('aria-label'), english ? /1 failed, queue ready to resume/ : /1 张下载失败，有待恢复的队列/);
+  assert(await opener.evaluate(button => {
+    const style = getComputedStyle(button, '::before');
+    return style.content !== 'none' && parseFloat(style.left) < parseFloat(style.right);
+  }));
   await page.evaluate(() => window.fixture.downloads.dismissFailure('1'));
   assert(await dot());
   assert.equal(await el('recovery-title').textContent(), english ? 'Resume your previous downloads?' : '是否继续上次的下载？');
@@ -1602,11 +1607,15 @@ async function queueRecovery({ page, click, el, name }) {
   }
   await page.evaluate(() => {
     const { app } = window.fixture;
-    app.adapter.getPost = async () => { throw new Error('offline'); };
+    window.offlineCalls = [];
+    app.adapter.getPost = async id => { window.offlineCalls.push(id); throw new Error('offline'); };
   });
   await click('recovery-start');
   await page.waitForFunction(() => !document.getElementById('dmh-recovery-start').disabled);
   assert(await el('recovery').isVisible());
+  assert.deepEqual(await page.evaluate(() => window.offlineCalls), ['4']);
+  assert.equal(await el('recovery-status').innerText(), english
+    ? 'Unable to restore the queue. Please try again.' : '无法恢复队列，请重试。');
   assert.equal(await page.evaluate(() => window.requests.length), 0);
   await page.evaluate(() => {
     const { app } = window.fixture;
@@ -1639,6 +1648,8 @@ async function queueRecovery({ page, click, el, name }) {
     await reload();
     assert(await el('recovery-start').isEnabled());
     await click('recovery-dismiss');
+    assert.equal(await opener.getAttribute('data-recovery'), null);
+    assert.equal(await opener.getAttribute('aria-label'), '下载管理');
   }
   await reload();
   assert(!(await el('recovery').isVisible()));

@@ -55,7 +55,7 @@ node scripts/browser-test.mjs
 | `archive`、`archiveEn`、`archiveStream`、`archiveRetry`、`archiveRetryEn`、`archiveFiles` | ZIP | 中英文菜单、选择已下载项、保存回调、包名搜索、64 MiB 模拟目录写入与取消、失败重试、焦点、卡片状态及并发同名写入 |
 | `directory` | 文件夹权限 | 选择后焦点、被拒绝时不发起下载、授权后清理错误、窗口重新聚焦时刷新 |
 | `restore` | 保存位置恢复 | 损坏的记录阻止下载，明确恢复浏览器目录后允许下载 |
-| `queueRecovery`、`queueRecoveryEn` | 刷新恢复 | 同标签页刷新、窗口复制、自动包含中断项、离线与目录拒绝、跳过新增记录、停止与忽略 |
+| `queueRecovery`、`queueRecoveryEn` | 刷新恢复 | 同标签页刷新、窗口复制、自动包含中断项、离线请求与错误提示、目录拒绝、跳过新增记录、失败与恢复角标并存、停止与忽略 |
 | `singleRecovery` | 单张刷新恢复 | 待恢复任务与新下载各自保留、新下载完成后旧任务提示仍在、忽略旧任务不影响下载中的新任务 |
 | `mixedRecovery` | 单张与批量同时待恢复 | 单张已有新下载记录时清掉该记录并继续批量（帖子接口不可用也不阻塞）、批量剩余项正常下载、记录与提示清空 |
 | `singleMetadata` | 并发单张元数据 | 各任务独立保存开始时间、模板和动图设置，手动重下的旧记录不跳过本次恢复，按各自模板命名 |
