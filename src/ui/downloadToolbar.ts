@@ -66,8 +66,9 @@ export function bindDownloadToolbar(opener: HTMLButtonElement, dialog: HTMLDialo
       else opener.style.removeProperty('--dmh-remaining');
       lastPercent = percent;
     }
-    counter.hidden = tasks.length < 2;
-    const count = tasks.length > 99 ? '99+' : String(tasks.length);
+    const queued = batch.running ? Math.max(tasks.length, batch.total - batchProcessed) : tasks.length;
+    counter.hidden = queued < 2 && !(batch.running && batch.total > 1);
+    const count = queued > 99 ? '99+' : String(queued);
     if (counter.textContent !== count) counter.textContent = count;
 
     if (!active || dialog.open || dismissed || !(hovered || focused)) {

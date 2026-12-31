@@ -96,3 +96,42 @@ it('keeps queue progress separate from the current conversion', () => {
   expect(ui.panel.innerHTML).toContain('已处理 5/10');
   expect(ui.panel.innerHTML).toContain('MP4 75%');
 });
+
+it('shows the remaining serial batch queue size on the toolbar badge', () => {
+  const ui = setup();
+  Object.assign(downloads.batch, { running: true, total: 5, completed: 2 });
+  ui.tasks.mockReturnValue([{ id: '3', progress: { phase: 'downloading', percent: 40 } }]);
+  ui.update();
+  ui.flush();
+  expect(ui.counter.hidden).toBe(false);
+  expect(ui.counter.textContent).toBe('3');
+  Object.assign(downloads.batch, { completed: 4 });
+  ui.tasks.mockReturnValue([{ id: '5', progress: { phase: 'downloading', percent: 80 } }]);
+  ui.update();
+  ui.flush();
+  expect(ui.counter.hidden).toBe(false);
+  expect(ui.counter.textContent).toBe('1');
+  Object.assign(downloads.batch, { running: false });
+  ui.tasks.mockReturnValue([]);
+  ui.update();
+  ui.flush();
+  expect(ui.counter.hidden).toBe(true);
+});
+
+it('keeps the badge hidden for a single batch item while retaining concurrent single counts', () => {
+  const ui = setup();
+  Object.assign(downloads.batch, { running: true, total: 1 });
+  ui.tasks.mockReturnValue([{ id: '1', progress: { phase: 'downloading', percent: 50 } }]);
+  ui.update();
+  ui.flush();
+  expect(ui.counter.hidden).toBe(true);
+  Object.assign(downloads.batch, { running: false });
+  ui.tasks.mockReturnValue([
+    { id: '1', progress: { phase: 'downloading', percent: 50 } },
+    { id: '2', progress: { phase: 'downloading', percent: 20 } },
+  ]);
+  ui.update();
+  ui.flush();
+  expect(ui.counter.hidden).toBe(false);
+  expect(ui.counter.textContent).toBe('2');
+});
