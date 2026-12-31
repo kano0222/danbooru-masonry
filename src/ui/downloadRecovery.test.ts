@@ -240,6 +240,46 @@ describe('download recovery with multiple queues', () => {
     expect(showSnackbar).not.toHaveBeenCalled();
   });
 
+  it('skips a saved single task without requesting its post and continues with the batch queue', async () => {
+    const { storage, elements, state } = setup(['2']);
+    checkpointSingles(storage, {
+      ...singleQueue(['9']), created: 1000, known: { '9': null },
+    }, vi.fn());
+    checkpointQueue(storage, batchQueue(['2']), vi.fn());
+    fake.downloads.records = [{ id: '9', downloadedAt: 1100, filename: 'new-9.jpg' }];
+    state.adapter.getPost = vi.fn(async () => { throw new Error('offline'); });
+    const recovery = bindDownloadRecovery(state, vi.fn());
+
+    elements.get('dmh-recovery-start')!.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(fake.downloads.downloadBatch).toHaveBeenCalledTimes(1));
+    expect(state.adapter.getPost).not.toHaveBeenCalled();
+    expect(fake.downloads.resumeSingles).not.toHaveBeenCalled();
+    const [items] = fake.downloads.downloadBatch.mock.calls[0];
+    expect(items.map(item => item.post.id)).toEqual(['2']);
+    expect(readSingleQueues(storage)).toEqual([]);
+    expect(readQueue(storage)).toMatchObject({ ids: ['2'], created: 100 });
+    await vi.waitFor(() => expect(recovery.pending).toBe(false));
+  });
+
+  it('rechecks download records after restoring posts before submitting resumed downloads', async () => {
+    const { storage, elements, state } = setup([]);
+    checkpointSingles(storage, {
+      ...singleQueue(['9']), created: 1000, known: { '9': null },
+    }, vi.fn());
+    state.adapter.getPost = vi.fn(async (id: string) => {
+      fake.downloads.records.push({ id, downloadedAt: 1200, filename: `new-${id}.jpg` });
+      return { id, fileUrl: `https://cdn.donmai.us/${id}.jpg` } as Post;
+    });
+    const recovery = bindDownloadRecovery(state, vi.fn());
+
+    elements.get('dmh-recovery-start')!.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(recovery.pending).toBe(false));
+    expect(state.adapter.getPost).toHaveBeenCalledOnce();
+    expect(fake.downloads.resumeSingles).not.toHaveBeenCalled();
+    expect(readSingleQueues(storage)).toEqual([]);
+    expect(showSnackbar).toHaveBeenCalledWith('待恢复的图片已全部保存或正在下载，无需继续。');
+  });
+
   it('does not treat a record that existed at task start as a new success even when its timestamp is later', async () => {
     const { storage, elements, state } = setup(['2']);
     const baseline = { downloadedAt: 5000, filename: 'old-2.jpg' };

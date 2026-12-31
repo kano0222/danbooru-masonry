@@ -102,23 +102,29 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       controller.signal.throwIfAborted();
       await downloads.requireHistory();
       const single = queue.mode === 'single';
-      const ids = queue.ids.filter(id => (queue.includeSaved || !downloads.has(id)) && !downloads.isDownloading(id));
+      const collectSaved = () => {
+        const saved = new Set<string>();
+        if (queue.includeSaved) {
+          for (const record of downloads.records) {
+            if (savedDuringTask(queue, record)) saved.add(record.id);
+          }
+        }
+        return saved;
+      };
+      const isSaved = (id: string, saved: Set<string>) =>
+        saved.has(id) || (!queue.includeSaved && downloads.has(id));
+      // 先按下载记录排除已确认保存的图片，不为它们读取帖子；提交下载前再核对一次记录变化。
+      let saved = collectSaved();
+      const ids = queue.ids.filter(id => !downloads.isDownloading(id) && !isSaved(id, saved));
       const posts = await restorePosts(ids, state.posts, state.adapter, controller.signal,
         index => message(`正在读取帖子 ${index}/${ids.length}`));
-      const saved = new Set<string>();
-      if (queue.includeSaved) {
-        for (const record of downloads.records) {
-          if (savedDuringTask(queue, record)) saved.add(record.id);
-        }
-      }
-      const items = posts.filter(post => !downloads.isDownloading(post.id) && !saved.has(post.id) &&
-        (queue.includeSaved || !downloads.has(post.id))).map(post => ({
+      saved = collectSaved();
+      const items = posts.filter(post => !downloads.isDownloading(post.id) && !isSaved(post.id, saved)).map(post => ({
         post, filename: () => buildDownloadFilename(post, queue.templates),
       }));
       if (!items.length) {
         // 记录里的图片都已有新下载记录或正在下载时视为无需恢复；帖子读取不到等准备失败保留重试。
-        const handled = queue.ids.every(id => downloads.isDownloading(id) || saved.has(id) ||
-          (!queue.includeSaved && downloads.has(id)));
+        const handled = queue.ids.every(id => downloads.isDownloading(id) || isSaved(id, saved));
         if (!handled) {
           message('没有可继续的图片，请检查下载记录或帖子是否可用。');
           return 'failed';

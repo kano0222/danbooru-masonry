@@ -2430,7 +2430,7 @@ describe('DownloadManager single download recovery', () => {
     await vi.waitFor(() => expect(readSingleQueues(storage)).toEqual([]));
   });
 
-  it('cleans up failed requests after a canceled unload', async () => {
+  it('cleans up canceled requests after a canceled refresh only fires beforeunload', async () => {
     const events = new EventTarget();
     vi.stubGlobal('window', events);
     const { storage } = createQueueStorage();
@@ -2439,7 +2439,20 @@ describe('DownloadManager single download recovery', () => {
     const task = manager.redownload(makePost({ id: '7' }), 'seven.png', { templates });
     await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
     events.dispatchEvent(new Event('beforeunload'));
-    events.dispatchEvent(new Event('focus'));
+    expect(manager.cancelDownload('7')).toBe(true);
+    await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(readSingleQueues(storage)).toEqual([]));
+  });
+
+  it('cleans up failed requests after a canceled refresh only fires beforeunload', async () => {
+    const events = new EventTarget();
+    vi.stubGlobal('window', events);
+    const { storage } = createQueueStorage();
+    const { manager, gm } = createManager({ queueStorage: storage });
+    await manager.ready();
+    const task = manager.redownload(makePost({ id: '8' }), 'eight.png', { templates });
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    events.dispatchEvent(new Event('beforeunload'));
     gm.calls[0].onerror?.({ error: 'boom' });
     await expect(task).rejects.toThrow();
     await vi.waitFor(() => expect(readSingleQueues(storage)).toEqual([]));

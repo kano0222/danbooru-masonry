@@ -1284,15 +1284,20 @@ async function mixedRecovery({ page, click, el }) {
     singleKey), [['4']]);
   await page.evaluate(() => {
     const { app, downloads } = window.fixture;
-    app.adapter.getPost = async id => ({ ...app.posts[0], id, fileUrl: 'https://cdn.donmai.us/' + id + '.jpg' });
+    window.getPostCalls = [];
+    app.adapter.getPost = async id => {
+      window.getPostCalls.push(id);
+      throw new Error('offline');
+    };
     downloads.upsertRecord({
       id: '4', filename: 'new-4.jpg', downloadedAt: Date.now(), url: 'https://cdn.donmai.us/4.jpg',
     });
   });
-  // 单张已有新下载记录会被跳过并清除，但后面的批量队列仍应继续启动。
+  // 单张已有新下载记录且帖子接口不可用，仍应跳过并清除它，让后面的批量队列继续启动。
   await click('recovery-start');
   await page.waitForFunction(() => window.requests.length === 1);
   assert.match(await page.evaluate(() => window.requests[0].url), /\/1\.jpg$/);
+  assert.deepEqual(await page.evaluate(() => window.getPostCalls), []);
   assert.equal(await page.evaluate(key => sessionStorage.getItem(key), singleKey), null);
   assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).ids, batchKey), ['1', '2', '3']);
   await page.evaluate(() => window.requests[0].onload());
@@ -1394,25 +1399,37 @@ async function unloadReset({ page, click, el }) {
   await page.waitForFunction(() => !window.fixture.downloads.isDownloading('1'));
   await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
 
-  // 模拟离开被取消（beforeunload 后重新获得焦点），随后任务失败。
+  // 取消刷新：Chrome 原生确认框选择留在此页时只触发 beforeunload，没有 focus/pageshow/visibilitychange。
   await tap('2');
   await page.waitForFunction(() => window.requests.length === 2);
   assert(await page.evaluate(key => !!sessionStorage.getItem(key), singleKey));
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('beforeunload'));
-    window.dispatchEvent(new Event('focus'));
-  });
-  await page.evaluate(() => window.requests[1].onerror({ error: 'boom' }));
+  await page.evaluate(() => { window.dispatchEvent(new Event('beforeunload')); });
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 20)));
+  await tap('2');
   await page.waitForFunction(() => !window.fixture.downloads.isDownloading('2'));
   await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
+
+  // 真正离开：pagehide 后请求被中断，记录应保留给下一页面恢复。
+  await tap('3');
+  await page.waitForFunction(() => window.requests.length === 3);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    window.requests[2].onerror({ error: 'USER_CANCELED' });
+  });
+  await page.waitForFunction(() => !window.fixture.downloads.isDownloading('3'));
+  assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).map(queue => queue.ids),
+    singleKey), [['3']]);
 
   await page.reload();
   await page.evaluate(installMocks);
   await page.evaluate(instrumented);
   await page.evaluate(mount, 'unloadReset');
   await click('download-manager-open');
-  assert(!(await el('recovery').isVisible()));
+  assert(await el('recovery').isVisible());
   assert.equal(await page.evaluate(() => window.requests.length), 0);
+  await click('recovery-dismiss');
+  assert(!(await el('recovery').isVisible()));
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), singleKey), null);
 }
 
 async function storageIsolation({ page, click, el }) {

@@ -534,9 +534,9 @@ export class DownloadManager {
     this.unloadBound = true;
     const mark = () => { this.unloading = true; };
     const resume = () => { this.unloading = false; };
+    // beforeunload 在用户取消刷新时也会触发；只有真正卸载或进入前进后退缓存时 pagehide 才可靠。
     window.addEventListener('pagehide', mark);
-    window.addEventListener('beforeunload', mark);
-    // 取消离开、从前进后退缓存返回或页面重新获得焦点时恢复正常清理。
+    // 从前进后退缓存返回或页面继续可用时恢复正常清理。
     window.addEventListener('pageshow', resume);
     window.addEventListener('focus', resume);
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
