@@ -30,11 +30,11 @@ A green check means the post is in your history. It stays visible in selection m
 
 ## Resume after a refresh
 
-If you refresh the tab while saving a batch as individual files, reopen masonry view in that tab. A blue dot on **Download manager** means you can resume your previous downloads. Open **Download tasks**, check the destination, then choose **Resume downloads** or **Dismiss**. Nothing downloads automatically.
+If you refresh the tab while saving single images or a batch as individual files, reopen masonry view in that tab. A blue dot on **Download manager** means you can resume your previous downloads. Open **Download tasks**, check the destination, then choose **Resume downloads** or **Dismiss**. Nothing downloads automatically.
 
-- Downloads resume in order, including the file that was in progress. Files with a new download record since the batch started are skipped. If the browser saved a file without notifying the script, it may download again.
+- Individual-file batches resume in order, including the file that was in progress. Single-image downloads resume together, and each can still be canceled on its own. Files with a new download record since the download started are skipped. If the browser saved a file without notifying the script, it may download again.
 - The original filename templates, animation settings and skip preference still apply. The script may need to load posts again or request folder access. You can retry if preparation fails.
-- Post IDs, progress and settings are kept in the current tab’s site session. Stopping, dismissing or finishing the queue clears it. Recovery is not guaranteed after closing the tab, navigating away or disabling session storage. Standalone downloads and ZIP archives are excluded.
+- Post IDs, progress and settings are kept in the current tab’s site session. Canceling, dismissing or finishing downloads clears the corresponding entries. Recovery is not guaranteed after closing the tab, navigating away or disabling session storage. ZIP archives are excluded.
 
 ## ZIP archives
 

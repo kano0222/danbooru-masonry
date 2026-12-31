@@ -1,6 +1,9 @@
 import { SharedHistoryStore, sharedHistoryHost } from './sharedHistory';
 import { ArchiveLimitError, archiveName, DownloadArchive, DIRECTORY_ZIP_LIMIT } from './downloadArchive';
-import type { QueueCheckpoint } from './downloadQueue';
+import {
+  checkpointSingles, type QueueCheckpoint, type QueueStorage, type SavedQueue, type SingleQueueCheckpoint,
+} from './downloadQueue';
+import type { DownloadFilenameTemplates } from './state';
 import type { Post } from '../adapters/types';
 import { DownloadTracker, transferProgress, type DownloadProgress, type ReportProgress } from './downloadProgress';
 import { isHttpUrl } from '../utils/url';
@@ -51,6 +54,14 @@ export interface BatchProgress {
 export interface DownloadBatchItem {
   post: Post;
   filename: string | (() => string);
+}
+
+/** 手动单张下载的刷新恢复信息；`previous` 用于续接刷新前尚未完成的记录。 */
+export interface SingleRecoveryOptions {
+  templates: DownloadFilenameTemplates;
+  settings?: UgoiraConvertSettings;
+  previous?: SavedQueue;
+  unavailable?: () => void;
 }
 
 interface HistorySnapshot {
@@ -154,6 +165,8 @@ export interface DownloadManagerOptions {
   /** 传 null 可在测试中禁用跨标签同步。 */
   broadcastChannel?: BroadcastChannelFactory | null;
   now?: () => number;
+  /** 自定义会话存储；默认使用当前标签页的 sessionStorage，传 null 可禁用队列暂存。 */
+  queueStorage?: QueueStorage | null;
   /** 自定义 ugoira 转换实现；默认使用内置转换器。 */
   convertUgoira?: (task: UgoiraConvertTask) => Promise<Blob>;
 }
@@ -469,6 +482,9 @@ export class DownloadManager {
   >();
   private batchItemId: string | null = null;
   private checkpoint?: QueueCheckpoint;
+  private singleQueue?: { queue: SavedQueue; checkpoint: SingleQueueCheckpoint };
+  private unloading = false;
+  private unloadBound = false;
   private readonly queuedIds = new Set<string>();
   private readonly recordIds = new Set<string>();
   private readonly reservedNames = new Set<string>();
@@ -501,6 +517,59 @@ export class DownloadManager {
 
   private now(): number {
     return this.options.now ? this.options.now() : Date.now();
+  }
+
+  private getQueueStorage(): QueueStorage | undefined {
+    if (this.options.queueStorage !== undefined) return this.options.queueStorage ?? undefined;
+    try {
+      return typeof sessionStorage === 'undefined' ? undefined : sessionStorage;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private bindUnload(): void {
+    if (this.unloadBound) return;
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    this.unloadBound = true;
+    const mark = () => { this.unloading = true; };
+    window.addEventListener('pagehide', mark);
+    window.addEventListener('beforeunload', mark);
+  }
+
+  private trackSingle(id: string, recovery: SingleRecoveryOptions, settings: UgoiraConvertSettings): void {
+    if (!id) return;
+    this.bindUnload();
+    let active = this.singleQueue;
+    if (!active) {
+      const storage = this.getQueueStorage();
+      if (!storage) {
+        recovery.unavailable?.();
+        return;
+      }
+      const previous = recovery.previous;
+      const queue: SavedQueue = previous
+        ? {
+          ...previous, mode: 'single', active: null, ids: [...previous.ids],
+          templates: { ...previous.templates }, settings: { ...previous.settings },
+        }
+        : {
+          mode: 'single', ids: [], active: null, created: this.now(), total: 0, completed: 0,
+          includeSaved: true, templates: { ...recovery.templates }, settings: { ...settings },
+        };
+      active = { queue, checkpoint: checkpointSingles(storage, queue, recovery.unavailable ?? (() => {})) };
+      this.singleQueue = active;
+    }
+    active.checkpoint.add(id);
+  }
+
+  private finishSingle(id: string, completed: boolean): void {
+    // 刷新时脚本管理器可能中止请求并回调错误；保留记录交给新页面恢复，已成功落盘的照常移除。
+    if (this.unloading && !completed) return;
+    const active = this.singleQueue;
+    if (!active) return;
+    active.checkpoint.finish(id);
+    if (!active.queue.ids.length) this.singleQueue = undefined;
   }
 
   has(id: string): boolean {
@@ -813,7 +882,7 @@ export class DownloadManager {
   download(
     post: Post,
     filename: DownloadBatchItem['filename'],
-    options: { force?: boolean; settings?: UgoiraConvertSettings } = {},
+    options: { force?: boolean; settings?: UgoiraConvertSettings; recovery?: SingleRecoveryOptions } = {},
   ): Promise<'downloaded' | 'skipped'> {
     const id = normalizeId(post?.id);
     if (!id) return Promise.reject(new Error('帖子缺少 ID，无法下载。'));
@@ -828,25 +897,33 @@ export class DownloadManager {
     const controller = new AbortController();
     const tracker = new DownloadTracker(() => this.notify({ postId: id, progressOnly: true }));
     this.progress.set(id, tracker);
-    const task = this.runDownload(post, id, filename, tracker, options.force === true, controller.signal, options.settings).catch(error => {
-      // 独立下载与尚未轮到的队列项共用同一帖子，浏览器主动取消也要同步。
-      if (isCanceledError(error)) {
-        this.markRetryCanceled(id);
-        if (this.queuedIds.delete(id)) {
-          this.checkpoint?.remove(id);
-          this.batchItemStates.set(id, 'removed');
-          this.batch.canceled++;
+    const recovery = options.recovery;
+    if (recovery) this.trackSingle(id, recovery, options.settings ?? this.ugoiraSettings);
+    let completed = false;
+    const task = this.runDownload(post, id, filename, tracker, options.force === true, controller.signal, options.settings)
+      .then(result => {
+        completed = result === 'downloaded';
+        return result;
+      }).catch(error => {
+        // 独立下载与尚未轮到的队列项共用同一帖子，浏览器主动取消也要同步。
+        if (isCanceledError(error)) {
+          this.markRetryCanceled(id);
+          if (this.queuedIds.delete(id)) {
+            this.checkpoint?.remove(id);
+            this.batchItemStates.set(id, 'removed');
+            this.batch.canceled++;
+          }
         }
-      }
-      throw error;
-    }).finally(() => {
-      tracker.stop();
-      this.progress.delete(id);
-      this.inFlight.delete(id);
-      if (this.abortControllers.get(id) === controller) this.abortControllers.delete(id);
-      // 移除进行中标记后刷新按钮，取消重新下载时恢复已有的成功状态。
-      this.notify({ postId: id });
-    });
+        throw error;
+      }).finally(() => {
+        tracker.stop();
+        this.progress.delete(id);
+        this.inFlight.delete(id);
+        if (this.abortControllers.get(id) === controller) this.abortControllers.delete(id);
+        if (recovery) this.finishSingle(id, completed);
+        // 移除进行中标记后刷新按钮，取消重新下载时恢复已有的成功状态。
+        this.notify({ postId: id });
+      });
     this.inFlight.set(id, task);
     this.abortControllers.set(id, controller);
     this.notify({ postId: id });
@@ -854,8 +931,25 @@ export class DownloadManager {
   }
 
   /** 重新下载已下载过的帖子：跳过已下载判断，成功后用新记录替换旧记录。 */
-  redownload(post: Post, filename: DownloadBatchItem['filename']): Promise<'downloaded' | 'skipped'> {
-    return this.download(post, filename, { force: true });
+  redownload(
+    post: Post, filename: DownloadBatchItem['filename'], recovery?: SingleRecoveryOptions,
+  ): Promise<'downloaded' | 'skipped'> {
+    return this.download(post, filename, { force: true, settings: recovery?.settings, recovery });
+  }
+
+  /** 刷新后并发续传尚未完成的单张下载，每项仍独立成功、失败或取消。 */
+  async resumeSingles(queue: SavedQueue, items: DownloadBatchItem[], unavailable?: () => void): Promise<void> {
+    const ids = items.map(item => normalizeId(item.post?.id)).filter(Boolean);
+    const snapshot: SavedQueue = {
+      ...queue, mode: 'single', active: null, ids,
+      completed: Math.max(0, queue.total - ids.length),
+      templates: { ...queue.templates }, settings: { ...queue.settings },
+    };
+    await Promise.all(items.map(item => this.redownload(item.post, item.filename, {
+      templates: snapshot.templates, settings: snapshot.settings, previous: snapshot, unavailable,
+    }).catch(error => {
+      if (!isCanceledError(error)) console.warn('[Danbooru Masonry] resumed single download failed:', error);
+    })));
   }
 
   /**

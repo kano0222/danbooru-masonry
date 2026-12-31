@@ -14,6 +14,8 @@ import {
 } from './downloads';
 import { DEFAULT_UGOIRA_CONVERT_SETTINGS, type UgoiraConvertSettings } from './ugoira';
 import type { UgoiraConvertTask } from './ugoiraConvert';
+import { readSingleQueue, type QueueStorage, type SavedQueue } from './downloadQueue';
+import { DEFAULT_DOWNLOAD_FILENAME_TEMPLATES } from './state';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -2228,5 +2230,97 @@ describe('ZIP downloads', () => {
       if (chunk.length === 524288) controller.abort();
     });
     await expect(large.add('file', new Blob([new Uint8Array(1500000)]), () => {})).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('DownloadManager single download recovery', () => {
+  function createQueueStorage() {
+    const data = new Map<string, string>();
+    const storage: QueueStorage = {
+      getItem: key => data.get(key) ?? null,
+      setItem: vi.fn((key: string, value: string) => { data.set(key, value); }),
+      removeItem: vi.fn((key: string) => { data.delete(key); }),
+    };
+    return { storage, data };
+  }
+  const templates = { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, danbooru: 'saved-{postid}' };
+
+  it('records concurrent manual downloads and removes each when it settles', async () => {
+    const { storage } = createQueueStorage();
+    const { manager, gm } = createManager({ queueStorage: storage });
+    await manager.ready();
+    const first = manager.redownload(makePost({ id: '1' }), 'one.png', { templates });
+    const second = manager.redownload(makePost({ id: '2' }), 'two.png', { templates });
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(2));
+    expect(readSingleQueue(storage)).toMatchObject({
+      mode: 'single', ids: ['1', '2'], total: 2, completed: 0, created: 1000, includeSaved: true,
+      templates: { danbooru: 'saved-{postid}' },
+    });
+    gm.calls[1].onload?.();
+    await expect(second).resolves.toBe('downloaded');
+    await vi.waitFor(() => expect(readSingleQueue(storage)).toMatchObject({ ids: ['1'], total: 2, completed: 1 }));
+    gm.calls[0].onload?.();
+    await expect(first).resolves.toBe('downloaded');
+    await vi.waitFor(() => expect(readSingleQueue(storage)).toBeUndefined());
+    expect(manager.has('1')).toBe(true);
+    expect(manager.has('2')).toBe(true);
+  });
+
+  it('removes a canceled attempt while keeping other active single downloads', async () => {
+    const { storage } = createQueueStorage();
+    const { manager, gm } = createManager({ queueStorage: storage });
+    await manager.ready();
+    const first = manager.redownload(makePost({ id: '1' }), 'one.png', { templates });
+    const second = manager.redownload(makePost({ id: '2' }), 'two.png', { templates });
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(2));
+    expect(manager.cancelDownload('2')).toBe(true);
+    await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(readSingleQueue(storage)).toMatchObject({ ids: ['1'], total: 2, completed: 1 }));
+    gm.calls[0].onload?.();
+    await expect(first).resolves.toBe('downloaded');
+    await vi.waitFor(() => expect(readSingleQueue(storage)).toBeUndefined());
+  });
+
+  it('resumes unfinished singles concurrently with saved order, total and settings', async () => {
+    const { storage } = createQueueStorage();
+    const { manager, gm } = createManager({ queueStorage: storage });
+    await manager.ready();
+    const previous: SavedQueue = {
+      mode: 'single', ids: ['4', '5'], active: null, total: 3, completed: 1, created: 500, includeSaved: true,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, danbooru: 'saved-{postid}' },
+      settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' },
+    };
+    const work = manager.resumeSingles(previous, [
+      { post: makePost({ id: '4' }), filename: 'saved-4.png' },
+      { post: makePost({ id: '5' }), filename: 'saved-5.png' },
+    ]);
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(2));
+    expect(readSingleQueue(storage)).toMatchObject({
+      mode: 'single', ids: ['4', '5'], total: 3, completed: 1, created: 500, includeSaved: true,
+      templates: { danbooru: 'saved-{postid}' }, settings: { format: 'gif' },
+    });
+    expect(gm.calls.map(call => call.name)).toEqual(['saved-4.png', 'saved-5.png']);
+    gm.calls[0].onload?.();
+    gm.calls[1].onload?.();
+    await work;
+    expect(manager.has('4')).toBe(true);
+    expect(manager.has('5')).toBe(true);
+    expect(readSingleQueue(storage)).toBeUndefined();
+  });
+
+  it('keeps recovery entries when page unload interrupts active single requests', async () => {
+    const events = new EventTarget();
+    vi.stubGlobal('window', events);
+    const { storage } = createQueueStorage();
+    const { manager, gm } = createManager({ queueStorage: storage });
+    await manager.ready();
+    const task = manager.redownload(makePost({ id: '6' }), 'six.png', { templates });
+    await vi.waitFor(() => expect(gm.calls).toHaveLength(1));
+    events.dispatchEvent(new Event('pagehide'));
+    gm.calls[0].onerror?.({ error: 'USER_CANCELED' });
+    await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    expect(readSingleQueue(storage)).toMatchObject({
+      mode: 'single', ids: ['6'], total: 1, completed: 0, created: 1000, includeSaved: true,
+    });
   });
 });

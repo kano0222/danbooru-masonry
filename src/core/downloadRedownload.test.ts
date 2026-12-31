@@ -3,6 +3,7 @@ import { downloads } from './downloads';
 import { normalizePost } from './normalizePost';
 import { DEFAULT_DOWNLOAD_FILENAME_TEMPLATES } from './state';
 import { downloadPost } from './viewer';
+import { readSingleQueue } from './downloadQueue';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -151,5 +152,34 @@ describe('downloadPost manual redownload', () => {
     expect(abort).toHaveBeenCalledTimes(1);
     expect(downloads.has(post.id)).toBe(true);
     expect(downloads.records.filter(record => record.id === post.id)).toHaveLength(1);
+  });
+
+  it('records manual card or viewer downloads for refresh recovery and clears them when done', async () => {
+    const data = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: vi.fn((key: string, value: string) => { data.set(key, value); }),
+      removeItem: vi.fn((key: string) => { data.delete(key); }),
+    };
+    vi.stubGlobal('sessionStorage', storage);
+    vi.stubGlobal('document', { getElementById: () => null });
+    let request: GmRequest | undefined;
+    const gm = vi.fn((details: GmRequest) => {
+      request = details;
+      return { abort: vi.fn() };
+    });
+    vi.stubGlobal('GM_download', gm);
+    const post = makePost(207);
+    await downloads.ready();
+
+    downloadPost(post);
+    await vi.waitFor(() => expect(gm).toHaveBeenCalledTimes(1));
+    expect(readSingleQueue(storage)).toMatchObject({
+      mode: 'single', ids: [post.id], total: 1, completed: 0, includeSaved: true,
+      templates: DEFAULT_DOWNLOAD_FILENAME_TEMPLATES,
+    });
+    request!.onload();
+    await vi.waitFor(() => expect(readSingleQueue(storage)).toBeUndefined());
+    expect(downloads.has(post.id)).toBe(true);
   });
 });

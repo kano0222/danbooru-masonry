@@ -1,6 +1,6 @@
 import type { AppState } from '../core/state';
 import { DirectoryAccessError, downloads, type DownloadBatchItem } from '../core/downloads';
-import { checkpointQueue, clearQueue, pendingQueue, readQueue, restorePosts, type SavedQueue } from '../core/downloadQueue';
+import { checkpointQueue, clearQueue, pendingQueues, readQueue, restorePosts, type SavedQueue } from '../core/downloadQueue';
 import { buildDownloadFilename, showSnackbar } from '../core/viewer';
 import { localizeText, textMarkup, t } from './i18n';
 import { byId } from '../utils/dom';
@@ -24,7 +24,7 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
   const start = byId<HTMLButtonElement>('dmh-recovery-start');
   const dismiss = byId<HTMLButtonElement>('dmh-recovery-dismiss');
   const status = byId('dmh-recovery-status');
-  let pending = panel ? pendingQueue() : undefined;
+  let pending: SavedQueue[] = panel ? pendingQueues() : [];
   let loading: AbortController | undefined;
 
   function message(text: string) {
@@ -34,12 +34,12 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
   }
 
   function showQueue() {
-    if (panel) panel.hidden = !pending;
+    if (panel) panel.hidden = !pending.length;
     message('');
   }
 
   function render(busy: boolean) {
-    if (!pending || !start || !dismiss) return;
+    if (!pending.length || !start || !dismiss) return;
     start.disabled = busy;
     dismiss.disabled = busy && !loading;
     localizeText(dismiss, loading ? '取消准备' : '忽略');
@@ -47,14 +47,14 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
 
   function discard() {
     try { clearQueue(sessionStorage); } catch { /* 存储已被禁用。 */ }
-    pending = undefined;
+    pending = [];
     showQueue();
   }
 
   // 所有普通批量任务共用同一个提交入口。存储不可用时仍可正常下载。
   async function submit(items: DownloadBatchItem[], includeSaved: boolean, previous?: SavedQueue) {
     const snapshot: SavedQueue = {
-      ids: items.map(item => item.post.id), active: null, includeSaved,
+      mode: 'batch', ids: items.map(item => item.post.id), active: null, includeSaved,
       total: previous?.total ?? items.length, completed: previous?.completed ?? 0,
       created: previous?.created ?? Date.now(),
       templates: previous?.templates ?? state.downloadFilenameTemplates,
@@ -64,18 +64,21 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
     let checkpoint;
     try { checkpoint = checkpointQueue(sessionStorage, snapshot, unavailable); }
     catch { unavailable(); }
-    pending = undefined;
+    pending = pending.filter(queue => queue.mode === 'single');
     showQueue();
     try {
       await downloads.downloadBatch(items, includeSaved, { checkpoint, settings: previous?.settings });
     } catch (error) {
-      try { pending = readQueue(sessionStorage); } catch { pending = undefined; }
+      try {
+        const failed = readQueue(sessionStorage);
+        pending = [...pending.filter(queue => queue.mode === 'single'), ...(failed ? [failed] : [])];
+      } catch { /* 保留其他待恢复队列。 */ }
       showQueue();
       throw error;
     }
   }
 
-  async function resume(queue: SavedQueue) {
+  async function resume(queue: SavedQueue): Promise<boolean> {
     const controller = new AbortController();
     loading = controller;
     setPreparing(true);
@@ -86,7 +89,8 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       if (downloads.directoryName || downloads.directoryRestoreFailed) await downloads.prepareDirectory();
       controller.signal.throwIfAborted();
       await downloads.requireHistory();
-      const ids = queue.ids.filter(id => queue.includeSaved || !downloads.has(id));
+      const single = queue.mode === 'single';
+      const ids = queue.ids.filter(id => (queue.includeSaved || !downloads.has(id)) && !downloads.isDownloading(id));
       const posts = await restorePosts(ids, state.posts, state.adapter, controller.signal,
         index => message(`正在读取帖子 ${index}/${ids.length}`));
       const saved = new Set<string>();
@@ -101,9 +105,27 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       }));
       if (!items.length) {
         message('没有可继续的图片，请检查下载记录或帖子是否可用。');
-        return;
+        return false;
       }
       loading = undefined;
+      pending = pending.filter(item => item !== queue);
+      showQueue();
+      if (single) {
+        const snapshot: SavedQueue = {
+          ...queue, mode: 'single', active: null, ids: items.map(item => item.post.id),
+          completed: Math.max(0, queue.total - items.length),
+        };
+        const unavailable = () => showSnackbar(t('无法暂存队列，刷新后将无法恢复。'));
+        setPreparing(false);
+        void downloads.resumeSingles(snapshot, items, unavailable).catch(error => {
+          console.warn('[Danbooru Masonry] single download recovery failed:', error);
+          showSnackbar(t('无法恢复队列，请重试。'));
+        });
+        if (panel?.closest('dialog')?.open && byId('dmh-download-pane-manager')?.hidden === false) {
+          byId('dmh-download-tab-manager')?.focus();
+        }
+        return true;
+      }
       const work = submit(items, queue.includeSaved, queue);
       setPreparing(false);
       if (panel?.closest('dialog')?.open && byId('dmh-download-pane-manager')?.hidden === false) {
@@ -111,13 +133,22 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       }
       await work;
       notifyBatch(undefined, queue.ids.length - items.length);
+      return true;
     } catch (error) {
       if (controller.signal.aborted) message('');
-      else if (pending) message(error instanceof DirectoryAccessError ? error.message : '无法恢复队列，请重试。');
+      else if (pending.length) message(error instanceof DirectoryAccessError ? error.message : '无法恢复队列，请重试。');
       else showSnackbar(t('无法恢复队列，请重试。'));
+      return false;
     } finally {
       loading = undefined;
       setPreparing(false);
+    }
+  }
+
+  async function resumeAll() {
+    for (const queue of [...pending]) {
+      if (!pending.includes(queue)) continue;
+      if (!(await resume(queue))) break;
     }
   }
 
@@ -128,8 +159,8 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
     byId('dmh-download-tab-manager')?.focus();
   });
   start?.addEventListener('click', () => {
-    if (pending && !loading && !start.disabled) void resume(pending);
+    if (pending.length && !loading && !start.disabled) void resumeAll();
   });
   showQueue();
-  return { submit, render, get pending() { return !!pending; } };
+  return { submit, render, get pending() { return pending.length > 0; } };
 }

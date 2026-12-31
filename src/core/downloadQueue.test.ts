@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Post } from '../adapters/types';
 import { ApiError } from '../utils/fetch';
-import { checkpointQueue, readQueue, restorePosts, type SavedQueue } from './downloadQueue';
+import {
+  checkpointQueue, checkpointSingles, clearQueue, readQueue, readSingleQueue, restorePosts, type SavedQueue,
+} from './downloadQueue';
 import { DEFAULT_DOWNLOAD_FILENAME_TEMPLATES } from './state';
 import { DEFAULT_UGOIRA_CONVERT_SETTINGS } from './ugoira';
 
@@ -78,5 +80,78 @@ describe('batch queue recovery', () => {
     await expect(restorePosts(['1', '2'], [], { getPost }, controller.signal, vi.fn()))
       .rejects.toMatchObject({ name: 'AbortError' });
     expect(getPost).toHaveBeenCalledOnce();
+  });
+});
+
+describe('single download recovery', () => {
+  function singleFixture() {
+    const data = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: vi.fn((key: string, value: string) => { data.set(key, value); }),
+      removeItem: (key: string) => data.delete(key),
+    };
+    const queue: SavedQueue = {
+      mode: 'single', ids: [], active: null, total: 0, completed: 0, created: 123, includeSaved: true,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, danbooru: 'single-{postid}' },
+      settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'gif' },
+    };
+    const unavailable = vi.fn();
+    const checkpoint = checkpointSingles(storage, queue, unavailable);
+    return { storage, queue, unavailable, checkpoint };
+  }
+
+  it('keeps concurrent single IDs in click order and removes each settled attempt', () => {
+    const { storage, checkpoint, unavailable } = singleFixture();
+    checkpoint.add('1');
+    checkpoint.add('2');
+    checkpoint.add('1');
+    expect(readSingleQueue(storage)).toMatchObject({
+      mode: 'single', ids: ['1', '2'], active: null, total: 2, completed: 0, created: 123,
+      includeSaved: true, templates: { danbooru: 'single-{postid}' }, settings: { format: 'gif' },
+    });
+    expect(readQueue(storage)).toBeUndefined();
+    checkpoint.finish('2');
+    expect(readSingleQueue(storage)).toMatchObject({ ids: ['1'], total: 2, completed: 1 });
+    checkpoint.add('3');
+    expect(readSingleQueue(storage)).toMatchObject({ ids: ['1', '3'], total: 3, completed: 1 });
+    checkpoint.finish('1');
+    checkpoint.finish('3');
+    expect(readSingleQueue(storage)).toBeUndefined();
+    expect(unavailable).not.toHaveBeenCalled();
+  });
+
+  it('resumes remaining IDs with the original metadata and clears on discard', () => {
+    const { storage, checkpoint } = singleFixture();
+    checkpoint.add('4');
+    checkpoint.add('5');
+    const resumed = readSingleQueue(storage)!;
+    const next = checkpointSingles(storage, resumed, vi.fn());
+    expect(readSingleQueue(storage)).toMatchObject({ ids: ['4', '5'], total: 2, completed: 0, created: 123 });
+    next.finish('5');
+    expect(readSingleQueue(storage)).toMatchObject({ ids: ['4'], total: 2, completed: 1 });
+    clearQueue(storage);
+    expect(readSingleQueue(storage)).toBeUndefined();
+    next.finish('4');
+    expect(readSingleQueue(storage)).toBeUndefined();
+  });
+
+  it('drops the single checkpoint on storage failure without touching a batch checkpoint', () => {
+    const { storage, checkpoint, unavailable } = singleFixture();
+    checkpoint.add('1');
+    const batch: SavedQueue = {
+      ids: ['7'], active: null, total: 1, completed: 0, created: 99, includeSaved: false,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES }, settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS },
+    };
+    checkpointQueue(storage, batch, vi.fn());
+    storage.setItem.mockImplementationOnce(() => { throw new Error('quota'); });
+    checkpoint.add('2');
+    expect(unavailable).toHaveBeenCalledOnce();
+    expect(checkpoint.closed).toBe(true);
+    expect(readSingleQueue(storage)).toBeUndefined();
+    expect(readQueue(storage)).toMatchObject({ ids: ['7'], total: 1 });
+    checkpoint.finish('1');
+    checkpoint.finish('2');
+    expect(unavailable).toHaveBeenCalledOnce();
   });
 });
