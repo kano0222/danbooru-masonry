@@ -3,7 +3,7 @@ import { downloads } from './downloads';
 import { normalizePost } from './normalizePost';
 import { DEFAULT_DOWNLOAD_FILENAME_TEMPLATES } from './state';
 import { downloadPost } from './viewer';
-import { readSingleQueue } from './downloadQueue';
+import { readSingleQueues } from './downloadQueue';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -174,12 +174,12 @@ describe('downloadPost manual redownload', () => {
 
     downloadPost(post);
     await vi.waitFor(() => expect(gm).toHaveBeenCalledTimes(1));
-    expect(readSingleQueue(storage)).toMatchObject({
+    expect(readSingleQueues(storage)).toMatchObject([{
       mode: 'single', ids: [post.id], total: 1, completed: 0, includeSaved: true,
       templates: DEFAULT_DOWNLOAD_FILENAME_TEMPLATES,
-    });
+    }]);
     request!.onload();
-    await vi.waitFor(() => expect(readSingleQueue(storage)).toBeUndefined());
+    await vi.waitFor(() => expect(readSingleQueues(storage)).toEqual([]));
     expect(downloads.has(post.id)).toBe(true);
   });
 });

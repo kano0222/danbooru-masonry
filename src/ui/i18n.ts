@@ -253,6 +253,7 @@ export const english: Record<string, string> = {
   '正在读取帖子 {current}/{total}': 'Loading posts {current}/{total}',
   '无法暂存队列，刷新后将无法恢复。': 'Unable to save this queue for recovery after a refresh.',
   '没有可继续的图片，请检查下载记录或帖子是否可用。': 'No images to resume. Check your download history and post availability.',
+  '待恢复的图片已全部保存或正在下载，无需继续。': 'The pending images were already saved or are downloading. Nothing to resume.',
   '无法恢复队列，请重试。': 'Unable to restore the queue. Please try again.',
   '下载设置': 'Download settings',
   '修改保存位置': 'Change download location',

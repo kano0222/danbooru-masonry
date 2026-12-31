@@ -482,7 +482,7 @@ export class DownloadManager {
   >();
   private batchItemId: string | null = null;
   private checkpoint?: QueueCheckpoint;
-  private singleQueue?: { queue: SavedQueue; checkpoint: SingleQueueCheckpoint };
+  private readonly singleQueues = new Map<string, { queue: SavedQueue; checkpoint: SingleQueueCheckpoint }>();
   private unloading = false;
   private unloadBound = false;
   private readonly queuedIds = new Set<string>();
@@ -533,21 +533,35 @@ export class DownloadManager {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     this.unloadBound = true;
     const mark = () => { this.unloading = true; };
+    const resume = () => { this.unloading = false; };
     window.addEventListener('pagehide', mark);
     window.addEventListener('beforeunload', mark);
+    // 取消离开、从前进后退缓存返回或页面重新获得焦点时恢复正常清理。
+    window.addEventListener('pageshow', resume);
+    window.addEventListener('focus', resume);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') resume();
+      });
+    }
   }
 
   private trackSingle(id: string, recovery: SingleRecoveryOptions, settings: UgoiraConvertSettings): void {
     if (!id) return;
     this.bindUnload();
-    let active = this.singleQueue;
+    const storage = this.getQueueStorage();
+    if (!storage) {
+      recovery.unavailable?.();
+      return;
+    }
+    // 续接刷新前的记录时沿用它的标识；新的手动下载单独成组，不覆盖待恢复记录。
+    const previous = recovery.previous;
+    let active = previous?.token ? this.singleQueues.get(previous.token) : undefined;
+    if (active?.checkpoint.closed) {
+      this.singleQueues.delete(active.queue.token!);
+      active = undefined;
+    }
     if (!active) {
-      const storage = this.getQueueStorage();
-      if (!storage) {
-        recovery.unavailable?.();
-        return;
-      }
-      const previous = recovery.previous;
       const queue: SavedQueue = previous
         ? {
           ...previous, mode: 'single', active: null, ids: [...previous.ids],
@@ -557,8 +571,11 @@ export class DownloadManager {
           mode: 'single', ids: [], active: null, created: this.now(), total: 0, completed: 0,
           includeSaved: true, templates: { ...recovery.templates }, settings: { ...settings },
         };
-      active = { queue, checkpoint: checkpointSingles(storage, queue, recovery.unavailable ?? (() => {})) };
-      this.singleQueue = active;
+      const checkpoint = checkpointSingles(storage, queue, recovery.unavailable ?? (() => {}));
+      // 同一次恢复的并发条目共用刚生成的标识。
+      if (previous) previous.token = queue.token;
+      active = { queue, checkpoint };
+      this.singleQueues.set(queue.token!, active);
     }
     active.checkpoint.add(id);
   }
@@ -566,10 +583,12 @@ export class DownloadManager {
   private finishSingle(id: string, completed: boolean): void {
     // 刷新时脚本管理器可能中止请求并回调错误；保留记录交给新页面恢复，已成功落盘的照常移除。
     if (this.unloading && !completed) return;
-    const active = this.singleQueue;
-    if (!active) return;
-    active.checkpoint.finish(id);
-    if (!active.queue.ids.length) this.singleQueue = undefined;
+    for (const [token, active] of this.singleQueues) {
+      if (!active.queue.ids.includes(id)) continue;
+      active.checkpoint.finish(id);
+      if (!active.queue.ids.length) this.singleQueues.delete(token);
+      return;
+    }
   }
 
   has(id: string): boolean {

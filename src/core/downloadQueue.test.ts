@@ -1,11 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Post } from '../adapters/types';
 import { ApiError } from '../utils/fetch';
 import {
-  checkpointQueue, checkpointSingles, clearQueue, readQueue, readSingleQueue, restorePosts, type SavedQueue,
+  checkpointQueue, checkpointSingles, clearQueue, discardQueues, pendingQueues, readQueue, readSingleQueues, restorePosts,
+  type SavedQueue,
 } from './downloadQueue';
 import { DEFAULT_DOWNLOAD_FILENAME_TEMPLATES } from './state';
 import { DEFAULT_UGOIRA_CONVERT_SETTINGS } from './ugoira';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function fixture() {
   const data = new Map<string, string>();
@@ -98,7 +103,7 @@ describe('single download recovery', () => {
     };
     const unavailable = vi.fn();
     const checkpoint = checkpointSingles(storage, queue, unavailable);
-    return { storage, queue, unavailable, checkpoint };
+    return { data, storage, queue, unavailable, checkpoint };
   }
 
   it('keeps concurrent single IDs in click order and removes each settled attempt', () => {
@@ -106,18 +111,18 @@ describe('single download recovery', () => {
     checkpoint.add('1');
     checkpoint.add('2');
     checkpoint.add('1');
-    expect(readSingleQueue(storage)).toMatchObject({
+    expect(readSingleQueues(storage)).toMatchObject([{
       mode: 'single', ids: ['1', '2'], active: null, total: 2, completed: 0, created: 123,
       includeSaved: true, templates: { danbooru: 'single-{postid}' }, settings: { format: 'gif' },
-    });
+    }]);
     expect(readQueue(storage)).toBeUndefined();
     checkpoint.finish('2');
-    expect(readSingleQueue(storage)).toMatchObject({ ids: ['1'], total: 2, completed: 1 });
+    expect(readSingleQueues(storage)).toMatchObject([{ ids: ['1'], total: 2, completed: 1 }]);
     checkpoint.add('3');
-    expect(readSingleQueue(storage)).toMatchObject({ ids: ['1', '3'], total: 3, completed: 1 });
+    expect(readSingleQueues(storage)).toMatchObject([{ ids: ['1', '3'], total: 3, completed: 1 }]);
     checkpoint.finish('1');
     checkpoint.finish('3');
-    expect(readSingleQueue(storage)).toBeUndefined();
+    expect(readSingleQueues(storage)).toEqual([]);
     expect(unavailable).not.toHaveBeenCalled();
   });
 
@@ -125,15 +130,115 @@ describe('single download recovery', () => {
     const { storage, checkpoint } = singleFixture();
     checkpoint.add('4');
     checkpoint.add('5');
-    const resumed = readSingleQueue(storage)!;
+    const resumed = readSingleQueues(storage)[0];
     const next = checkpointSingles(storage, resumed, vi.fn());
-    expect(readSingleQueue(storage)).toMatchObject({ ids: ['4', '5'], total: 2, completed: 0, created: 123 });
+    expect(readSingleQueues(storage)).toMatchObject([{ ids: ['4', '5'], total: 2, completed: 0, created: 123 }]);
     next.finish('5');
-    expect(readSingleQueue(storage)).toMatchObject({ ids: ['4'], total: 2, completed: 1 });
+    expect(readSingleQueues(storage)).toMatchObject([{ ids: ['4'], total: 2, completed: 1 }]);
     clearQueue(storage);
-    expect(readSingleQueue(storage)).toBeUndefined();
+    expect(readSingleQueues(storage)).toEqual([]);
     next.finish('4');
-    expect(readSingleQueue(storage)).toBeUndefined();
+    expect(readSingleQueues(storage)).toEqual([]);
+  });
+
+  it('keeps a pending single record when a new download starts with its own metadata', () => {
+    const { storage, checkpoint } = singleFixture();
+    checkpoint.add('1');
+    const fresh: SavedQueue = {
+      mode: 'single', ids: [], active: null, total: 0, completed: 0, created: 456, includeSaved: true,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, danbooru: 'new-{postid}' },
+      settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'webm' },
+    };
+    const next = checkpointSingles(storage, fresh, vi.fn());
+    next.add('2');
+    const queues = readSingleQueues(storage);
+    expect(queues).toHaveLength(2);
+    expect(queues[0]).toMatchObject({
+      ids: ['1'], created: 123, templates: { danbooru: 'single-{postid}' }, settings: { format: 'gif' },
+    });
+    expect(queues[1]).toMatchObject({
+      ids: ['2'], total: 1, created: 456, templates: { danbooru: 'new-{postid}' }, settings: { format: 'webm' },
+    });
+    next.finish('2');
+    expect(readSingleQueues(storage)).toMatchObject([{ ids: ['1'], created: 123 }]);
+  });
+
+  it('discards only the pending record and keeps a new download still in progress', () => {
+    const { storage, checkpoint } = singleFixture();
+    checkpoint.add('1');
+    const pending = readSingleQueues(storage);
+    const fresh: SavedQueue = {
+      mode: 'single', ids: [], active: null, total: 0, completed: 0, created: 456, includeSaved: true,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES, danbooru: 'new-{postid}' },
+      settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS, format: 'webm' },
+    };
+    const next = checkpointSingles(storage, fresh, vi.fn());
+    next.add('2');
+    discardQueues(storage, pending);
+    const queues = readSingleQueues(storage);
+    expect(queues).toMatchObject([{
+      ids: ['2'], created: 456, templates: { danbooru: 'new-{postid}' }, settings: { format: 'webm' },
+    }]);
+    next.finish('2');
+    expect(readSingleQueues(storage)).toEqual([]);
+  });
+
+  it('migrates a legacy single record without a token and discards it independently', () => {
+    const { data, storage, checkpoint } = singleFixture();
+    checkpoint.add('9');
+    const key = storage.setItem.mock.calls[0][0];
+    const legacy = readSingleQueues(storage)[0];
+    delete legacy.token;
+    data.set(key, JSON.stringify(legacy));
+    const pending = readSingleQueues(storage);
+    expect(pending).toMatchObject([{ mode: 'single', ids: ['9'], created: 123 }]);
+    expect(pending[0].token).toMatch(/^legacy-/);
+    discardQueues(storage, pending);
+    expect(readSingleQueues(storage)).toEqual([]);
+  });
+
+  it('recovers the valid batch queue when the single record contains malformed JSON', () => {
+    const { data, storage, checkpoint } = fixture();
+    checkpoint.start('1', 0);
+    const single: SavedQueue = {
+      mode: 'single', ids: ['9'], active: null, total: 1, completed: 0, created: 321, includeSaved: true,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES }, settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS },
+    };
+    checkpointSingles(storage, single, vi.fn());
+    const singleKey = [...data.keys()].find(key => key.endsWith('.single'))!;
+    data.set(singleKey, '{broken');
+    vi.stubGlobal('sessionStorage', storage);
+    const pending = pendingQueues();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ mode: 'batch', ids: ['1', '2', '3', '4'], active: '1', completed: 0 });
+  });
+
+  it('recovers the valid single queue when the batch record contains malformed JSON', () => {
+    const { data, storage } = fixture();
+    const single: SavedQueue = {
+      mode: 'single', ids: ['9'], active: null, total: 1, completed: 0, created: 321, includeSaved: true,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES }, settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS },
+    };
+    checkpointSingles(storage, single, vi.fn());
+    const batchKey = [...data.keys()].find(key => !key.endsWith('.single') && !key.endsWith('.cursor'))!;
+    data.set(batchKey, 'not json');
+    vi.stubGlobal('sessionStorage', storage);
+    const pending = pendingQueues();
+    expect(pending).toMatchObject([{ mode: 'single', ids: ['9'], created: 321, includeSaved: true }]);
+  });
+
+  it('treats malformed single storage as empty so later tasks can checkpoint again', () => {
+    const { data, storage, checkpoint } = singleFixture();
+    checkpoint.add('1');
+    const key = storage.setItem.mock.calls[0][0];
+    data.set(key, '{broken');
+    expect(readSingleQueues(storage)).toEqual([]);
+    const next = checkpointSingles(storage, {
+      mode: 'single', ids: [], active: null, total: 0, completed: 0, created: 456, includeSaved: true,
+      templates: { ...DEFAULT_DOWNLOAD_FILENAME_TEMPLATES }, settings: { ...DEFAULT_UGOIRA_CONVERT_SETTINGS },
+    }, vi.fn());
+    next.add('2');
+    expect(readSingleQueues(storage)).toMatchObject([{ ids: ['2'], total: 1, created: 456 }]);
   });
 
   it('drops the single checkpoint on storage failure without touching a batch checkpoint', () => {
@@ -148,7 +253,7 @@ describe('single download recovery', () => {
     checkpoint.add('2');
     expect(unavailable).toHaveBeenCalledOnce();
     expect(checkpoint.closed).toBe(true);
-    expect(readSingleQueue(storage)).toBeUndefined();
+    expect(readSingleQueues(storage)).toEqual([]);
     expect(readQueue(storage)).toMatchObject({ ids: ['7'], total: 1 });
     checkpoint.finish('1');
     checkpoint.finish('2');

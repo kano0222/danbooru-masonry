@@ -13,6 +13,8 @@ export type SavedQueueMode = 'batch' | 'single';
 
 export interface SavedQueue {
   mode?: SavedQueueMode;
+  /** 单张恢复记录的唯一标识；每次手动下载各占一条记录。 */
+  token?: string;
   ids: string[];
   active: string | null;
   created: number;
@@ -43,6 +45,7 @@ export interface SingleQueueCheckpoint {
 
 function validSavedQueue(data: SavedQueue): boolean {
   return !!data && (data.mode === undefined || data.mode === 'batch' || data.mode === 'single') &&
+    (data.token === undefined || (typeof data.token === 'string' && /^[\w.-]{1,64}$/.test(data.token))) &&
     Array.isArray(data.ids) && data.ids.length > 0 &&
     data.ids.every(id => typeof id === 'string' && /^[1-9]\d*$/.test(id)) &&
     new Set(data.ids).size === data.ids.length &&
@@ -71,18 +74,45 @@ export function readQueue(storage: QueueStorage): SavedQueue | undefined {
   };
 }
 
-export function readSingleQueue(storage: QueueStorage): SavedQueue | undefined {
-  const raw = storage.getItem(SINGLE_KEY);
-  if (!raw) return;
-  const data: SavedQueue = JSON.parse(raw);
-  if (!validSavedQueue(data) || data.mode !== 'single' || data.active !== null ||
-      !Number.isSafeInteger(data.completed) || data.completed < 0 ||
-      data.completed + data.ids.length !== data.total) return;
+function validSingleQueue(data: SavedQueue): boolean {
+  return validSavedQueue(data) && data.mode === 'single' && data.active === null &&
+    Number.isSafeInteger(data.completed) && data.completed >= 0 &&
+    data.completed + data.ids.length === data.total;
+}
+
+function normalizeSingleQueue(data: SavedQueue): SavedQueue {
   return {
-    ...data, mode: 'single', ids: [...data.ids], active: null, total: data.total, created: data.created,
+    ...data, mode: 'single', token: data.token ?? `legacy-${data.created}-${data.ids[0]}`,
+    ids: [...data.ids], active: null, total: data.total, created: data.created,
     completed: data.completed, includeSaved: data.includeSaved, templates: { ...data.templates },
     settings: parseUgoiraConvertSettings(data.settings),
   };
+}
+
+// 每条记录对应一次手动下载（或刷新前的一个批量恢复项），各自保留开始时间、模板和动图设置。
+// 读取时兼容 054be55 写入的单对象旧格式。
+export function readSingleQueues(storage: QueueStorage): SavedQueue[] {
+  const raw = storage.getItem(SINGLE_KEY);
+  if (!raw) return [];
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return []; }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  const tokens = new Set<string>();
+  const queues: SavedQueue[] = [];
+  for (const item of items) {
+    const data = item as SavedQueue;
+    if (!validSingleQueue(data)) continue;
+    const queue = normalizeSingleQueue(data);
+    if (tokens.has(queue.token!)) continue;
+    tokens.add(queue.token!);
+    queues.push(queue);
+  }
+  return queues;
+}
+
+function writeSingleQueues(storage: QueueStorage, queues: SavedQueue[]) {
+  if (queues.length) storage.setItem(SINGLE_KEY, JSON.stringify(queues));
+  else storage.removeItem(SINGLE_KEY);
 }
 
 function clearBatchQueue(storage: QueueStorage) {
@@ -93,6 +123,14 @@ function clearBatchQueue(storage: QueueStorage) {
 export function clearQueue(storage: QueueStorage) {
   clearBatchQueue(storage);
   storage.removeItem(SINGLE_KEY);
+}
+
+// 只丢弃指定的待恢复项；当前页面新开始、尚未结束的下载记录继续保留。
+export function discardQueues(storage: QueueStorage, queues: SavedQueue[]) {
+  if (queues.some(queue => queue.mode !== 'single')) clearBatchQueue(storage);
+  const tokens = new Set(queues.flatMap(queue => queue.mode === 'single' && queue.token ? [queue.token] : []));
+  if (!tokens.size) return;
+  writeSingleQueues(storage, readSingleQueues(storage).filter(queue => !tokens.has(queue.token!)));
 }
 
 // 正常推进只写一个小游标。批量入队和手动移除等待项时才重写列表。
@@ -128,21 +166,38 @@ export function checkpointQueue(storage: QueueStorage, queue: SavedQueue, unavai
   };
 }
 
-// 单张下载可并发，按点击顺序记录尚未结束的 ID；每完成或取消一项就重写剩余列表。
+let singleTokenSeq = 0;
+function nextSingleToken(created: number): string {
+  singleTokenSeq += 1;
+  return `s-${created.toString(36)}-${singleTokenSeq.toString(36)}`;
+}
+
+// 单张下载可并发，按点击顺序记录尚未结束的 ID；每条任务独立保存，完成或取消时只移除自己。
 export function checkpointSingles(
   storage: QueueStorage, queue: SavedQueue, unavailable: () => void,
 ): SingleQueueCheckpoint {
   let closed = false;
-  const save = () => storage.setItem(SINGLE_KEY, JSON.stringify(queue));
+  const token = queue.token ?? nextSingleToken(queue.created);
+  queue.token = token;
+  const removeSelf = () => writeSingleQueues(storage, readSingleQueues(storage).filter(item => item.token !== token));
+  const persist = () => {
+    const queues = readSingleQueues(storage);
+    const index = queues.findIndex(item => item.token === token);
+    if (queue.ids.length) {
+      if (index >= 0) queues[index] = queue;
+      else queues.push(queue);
+    } else if (index >= 0) queues.splice(index, 1);
+    writeSingleQueues(storage, queues);
+  };
   const write = (action: () => void) => {
     if (closed) return;
     try { action(); } catch {
       closed = true;
-      try { storage.removeItem(SINGLE_KEY); } catch { /* 浏览器可能禁用了会话存储。 */ }
+      try { removeSelf(); } catch { /* 浏览器可能禁用了会话存储。 */ }
       unavailable();
     }
   };
-  if (queue.ids.length) write(save);
+  if (queue.ids.length) write(persist);
   return {
     get closed() { return closed; },
     add(id) {
@@ -152,7 +207,7 @@ export function checkpointSingles(
       queue.ids.push(id);
       queue.total += 1;
       queue.completed = queue.total - queue.ids.length;
-      write(save);
+      write(persist);
     },
     finish(id) {
       const index = queue.ids.indexOf(id);
@@ -160,14 +215,12 @@ export function checkpointSingles(
       queue.ids.splice(index, 1);
       queue.completed = queue.total - queue.ids.length;
       if (closed) return;
-      if (!queue.ids.length) {
-        write(() => storage.removeItem(SINGLE_KEY));
-        closed = true;
-      } else write(save);
+      write(persist);
+      if (!queue.ids.length) closed = true;
     },
     clear() {
       if (closed) return;
-      write(() => storage.removeItem(SINGLE_KEY));
+      write(removeSelf);
       closed = true;
     },
   };
@@ -181,9 +234,15 @@ export function pendingQueues(): SavedQueue[] {
       clearQueue(sessionStorage);
       return [];
     }
-    return [readSingleQueue(sessionStorage), readQueue(sessionStorage)]
-      .filter((queue): queue is SavedQueue => !!queue);
   } catch { return []; }
+  // 单张和批量记录分别解析，一份 JSON 损坏时另一份仍可提示恢复。
+  const queues: SavedQueue[] = [];
+  try { queues.push(...readSingleQueues(sessionStorage)); } catch { /* 会话存储不可用或单张记录读取失败。 */ }
+  try {
+    const batch = readQueue(sessionStorage);
+    if (batch) queues.push(batch);
+  } catch { /* 批量记录损坏或读取失败。 */ }
+  return queues;
 }
 
 // 已加载的帖子可直接复用。其余逐个按原顺序取回，临时网络错误交给用户重试。

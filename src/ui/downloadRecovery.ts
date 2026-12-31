@@ -1,6 +1,6 @@
 import type { AppState } from '../core/state';
 import { DirectoryAccessError, downloads, type DownloadBatchItem } from '../core/downloads';
-import { checkpointQueue, clearQueue, pendingQueues, readQueue, restorePosts, type SavedQueue } from '../core/downloadQueue';
+import { checkpointQueue, discardQueues, pendingQueues, readQueue, restorePosts, type SavedQueue } from '../core/downloadQueue';
 import { buildDownloadFilename, showSnackbar } from '../core/viewer';
 import { localizeText, textMarkup, t } from './i18n';
 import { byId } from '../utils/dom';
@@ -46,7 +46,7 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
   }
 
   function discard() {
-    try { clearQueue(sessionStorage); } catch { /* 存储已被禁用。 */ }
+    try { discardQueues(sessionStorage, pending); } catch { /* 存储已被禁用。 */ }
     pending = [];
     showQueue();
   }
@@ -78,7 +78,9 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
     }
   }
 
-  async function resume(queue: SavedQueue): Promise<boolean> {
+  type ResumeOutcome = 'started' | 'skipped' | 'failed';
+
+  async function resume(queue: SavedQueue): Promise<ResumeOutcome> {
     const controller = new AbortController();
     loading = controller;
     setPreparing(true);
@@ -96,7 +98,7 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       const saved = new Set<string>();
       if (queue.includeSaved) {
         for (const record of downloads.records) {
-          if (record.downloadedAt >= queue.created) saved.add(record.id);
+          if (record.downloadedAt > queue.created) saved.add(record.id);
         }
       }
       const items = posts.filter(post => !downloads.isDownloading(post.id) && !saved.has(post.id) &&
@@ -104,8 +106,18 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
         post, filename: () => buildDownloadFilename(post, queue.templates),
       }));
       if (!items.length) {
-        message('没有可继续的图片，请检查下载记录或帖子是否可用。');
-        return false;
+        // 记录里的图片都已有新下载记录或正在下载时视为无需恢复；帖子读取不到等准备失败保留重试。
+        const handled = queue.ids.every(id => downloads.isDownloading(id) || saved.has(id) ||
+          (!queue.includeSaved && downloads.has(id)));
+        if (!handled) {
+          message('没有可继续的图片，请检查下载记录或帖子是否可用。');
+          return 'failed';
+        }
+        try { discardQueues(sessionStorage, [queue]); } catch { /* 存储已被禁用。 */ }
+        pending = pending.filter(item => item !== queue);
+        showQueue();
+        showSnackbar(t('待恢复的图片已全部保存或正在下载，无需继续。'));
+        return 'skipped';
       }
       loading = undefined;
       pending = pending.filter(item => item !== queue);
@@ -124,7 +136,7 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
         if (panel?.closest('dialog')?.open && byId('dmh-download-pane-manager')?.hidden === false) {
           byId('dmh-download-tab-manager')?.focus();
         }
-        return true;
+        return 'started';
       }
       const work = submit(items, queue.includeSaved, queue);
       setPreparing(false);
@@ -133,12 +145,12 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
       }
       await work;
       notifyBatch(undefined, queue.ids.length - items.length);
-      return true;
+      return 'started';
     } catch (error) {
       if (controller.signal.aborted) message('');
       else if (pending.length) message(error instanceof DirectoryAccessError ? error.message : '无法恢复队列，请重试。');
       else showSnackbar(t('无法恢复队列，请重试。'));
-      return false;
+      return 'failed';
     } finally {
       loading = undefined;
       setPreparing(false);
@@ -148,7 +160,7 @@ export function bindDownloadRecovery(state: AppState, setPreparing: (value: bool
   async function resumeAll() {
     for (const queue of [...pending]) {
       if (!pending.includes(queue)) continue;
-      if (!(await resume(queue))) break;
+      if (await resume(queue) === 'failed') break;
     }
   }
 

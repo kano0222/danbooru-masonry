@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 
 const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
-  historyStartup, queueRecovery, queueRecoveryEn: queueRecovery, cancelButton, cancelButtonEn: cancelButton,
+  historyStartup, queueRecovery, queueRecoveryEn: queueRecovery, singleRecovery, mixedRecovery,
+  singleMetadata, unloadReset, storageIsolation, cancelButton, cancelButtonEn: cancelButton,
   viewerSwipe, tagSelection, templatesEn: templates,
   ...Object.fromEntries(mirrors.map(host => [host, mirror])),
   sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
@@ -1150,6 +1151,353 @@ async function touchBadges({ page, click, el }) {
   await click('notice-tasks');
   await page.locator('[data-dmh-dismiss-failed="1"]').click();
   assert(await arrow.isVisible());
+}
+
+async function singleRecovery({ page, click, el }) {
+  const storageKey = 'danbooru-masonry.queue.v1.single';
+  const saved = () => page.evaluate(key => {
+    const value = JSON.parse(sessionStorage.getItem(key) || '[]');
+    return Array.isArray(value) ? value : [value];
+  }, storageKey);
+  const reload = async () => {
+    await page.reload();
+    await page.evaluate(installMocks);
+    await page.evaluate(instrumented);
+    await page.evaluate(mount, 'singleRecovery');
+    assert.equal(await el('download-manager').isVisible(), false);
+    await click('download-manager-open');
+  };
+  const cards = async () => {
+    await click('download-manager-close');
+    await page.evaluate(() => {
+      const { app, appendCards } = window.fixture;
+      appendCards(app, app.posts, 0, () => {});
+      document.getElementById('dmh-grid').style.height = '320px';
+      document.querySelectorAll('.dmh-card').forEach(card => { card.style.height = '280px'; });
+    });
+  };
+  const tap = id => page.evaluate(cardId => {
+    const button = document.querySelector(`.dmh-card[data-id="${cardId}"] .dmh-card-download-button`);
+    if (!button) throw new Error('missing card ' + cardId);
+    button.click();
+  }, id);
+
+  await cards();
+  await tap('1');
+  await page.waitForFunction(() => window.requests.length === 1);
+  await reload();
+  assert(await el('recovery').isVisible());
+  // 不点「继续下载」或「忽略」，直接下载 B。
+  await cards();
+  await tap('2');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.deepEqual((await saved()).map(queue => queue.ids), [['1'], ['2']]);
+  await page.evaluate(() => window.requests[0].onload());
+  await page.waitForFunction(() => window.fixture.downloads.has('2'));
+  await page.waitForFunction(key => JSON.parse(sessionStorage.getItem(key) || '[]').length === 1, storageKey);
+  assert.deepEqual((await saved()).map(queue => queue.ids), [['1']]);
+  // B 已完成，再次刷新仍应提示恢复 A。
+  await reload();
+  assert(await el('recovery').isVisible());
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+
+  // 再次直接下载 B，并在 B 下载中忽略旧任务 A。
+  await cards();
+  await tap('2');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.deepEqual((await saved()).map(queue => queue.ids), [['1'], ['2']]);
+  await click('download-manager-open');
+  assert(await el('recovery').isVisible());
+  await click('recovery-dismiss');
+  assert(!(await el('recovery').isVisible()));
+  assert.deepEqual((await saved()).map(queue => queue.ids), [['2']]);
+  // 忽略 A 后刷新，正在下载的 B 仍可恢复，继续后只下载 B。
+  await reload();
+  assert(await el('recovery').isVisible());
+  assert.deepEqual((await saved()).map(queue => queue.ids), [['2']]);
+  await click('recovery-start');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.match(await page.evaluate(() => window.requests[0].url), /\/2\.jpg$/);
+  assert(!(await el('recovery').isVisible()));
+  await page.evaluate(() => window.requests[0].onload());
+  await page.waitForFunction(() => window.fixture.downloads.has('2'));
+  await page.waitForFunction(key => !sessionStorage.getItem(key), storageKey);
+
+  // A、B 都未完成时刷新，继续下载应同时恢复两者。
+  await reload();
+  assert(!(await el('recovery').isVisible()));
+  await cards();
+  await tap('1');
+  await page.waitForFunction(() => window.requests.length === 1);
+  await reload();
+  assert(await el('recovery').isVisible());
+  await cards();
+  await tap('2');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.deepEqual((await saved()).map(queue => queue.ids), [['1'], ['2']]);
+  await reload();
+  assert(await el('recovery').isVisible());
+  assert.deepEqual((await saved()).map(queue => queue.ids), [['1'], ['2']]);
+  await click('recovery-start');
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.requests.map(request => request.url).sort()), [
+    'https://cdn.donmai.us/1.jpg', 'https://cdn.donmai.us/2.jpg',
+  ]);
+  assert(!(await el('recovery').isVisible()));
+  await page.evaluate(() => { for (const request of window.requests) request.onload(); });
+  await page.waitForFunction(() => window.fixture.downloads.has('1') && window.fixture.downloads.has('2'));
+  await page.waitForFunction(key => !sessionStorage.getItem(key), storageKey);
+  assert.deepEqual(await saved(), []);
+}
+
+async function mixedRecovery({ page, click, el }) {
+  const singleKey = 'danbooru-masonry.queue.v1.single';
+  const batchKey = 'danbooru-masonry.queue.v1';
+  const reload = async () => {
+    await page.reload();
+    await page.evaluate(installMocks);
+    await page.evaluate(instrumented);
+    await page.evaluate(mount, 'mixedRecovery');
+    assert.equal(await el('download-manager').isVisible(), false);
+    await click('download-manager-open');
+  };
+  // 先启动包含帖子 1-3 的批量队列，请求保持挂起。
+  await click('select-downloads');
+  await click('selection-all');
+  await click('selection-download');
+  await page.waitForFunction(key => !!sessionStorage.getItem(key), batchKey);
+  await page.waitForFunction(() => window.requests.length === 1);
+  // 再手动下载不在批量队列中的帖子 4，留下同时待恢复的单张和批量记录。
+  await page.evaluate(() => {
+    const { app, appendCards } = window.fixture;
+    app.posts.push({ ...app.posts[0], id: '4', fileUrl: 'https://cdn.donmai.us/4.jpg' });
+    appendCards(app, app.posts, 0, () => {});
+    document.querySelector('.dmh-card[data-id="4"] .dmh-card-download-button').click();
+  });
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).map(queue => queue.ids),
+    singleKey), [['4']]);
+
+  await reload();
+  assert(await el('recovery').isVisible());
+  assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).map(queue => queue.ids),
+    singleKey), [['4']]);
+  await page.evaluate(() => {
+    const { app, downloads } = window.fixture;
+    app.adapter.getPost = async id => ({ ...app.posts[0], id, fileUrl: 'https://cdn.donmai.us/' + id + '.jpg' });
+    downloads.upsertRecord({
+      id: '4', filename: 'new-4.jpg', downloadedAt: Date.now(), url: 'https://cdn.donmai.us/4.jpg',
+    });
+  });
+  // 单张已有新下载记录会被跳过并清除，但后面的批量队列仍应继续启动。
+  await click('recovery-start');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.match(await page.evaluate(() => window.requests[0].url), /\/1\.jpg$/);
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), singleKey), null);
+  assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).ids, batchKey), ['1', '2', '3']);
+  await page.evaluate(() => window.requests[0].onload());
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert.match(await page.evaluate(() => window.requests[1].url), /\/2\.jpg$/);
+  await page.evaluate(() => window.requests[1].onload());
+  await page.waitForFunction(() => window.requests.length === 3);
+  assert.match(await page.evaluate(() => window.requests[2].url), /\/3\.jpg$/);
+  await page.evaluate(() => window.requests[2].onload());
+  await page.waitForFunction(() => !window.fixture.downloads.batch.running);
+  assert.equal(await page.evaluate(() => window.fixture.downloads.batch.skipped), 0);
+  assert.equal(await page.evaluate(() => window.fixture.downloads.batch.completed), 3);
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), singleKey), null);
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), batchKey), null);
+
+  await reload();
+  assert(!(await el('recovery').isVisible()));
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+}
+
+async function singleMetadata({ page, click, el }) {
+  const singleKey = 'danbooru-masonry.queue.v1.single';
+  const reload = async () => {
+    await page.reload();
+    await page.evaluate(installMocks);
+    await page.evaluate(instrumented);
+    await page.evaluate(mount, 'singleMetadata');
+    assert.equal(await el('download-manager').isVisible(), false);
+    await click('download-manager-open');
+  };
+  await click('download-manager-close');
+  await page.evaluate(() => {
+    const { app, downloads, appendCards } = window.fixture;
+    app.downloadFilenameTemplates.danbooru = 'first-{postid}';
+    downloads.ugoiraSettings.format = 'gif';
+    appendCards(app, app.posts, 0, () => {});
+    document.querySelector('.dmh-card[data-id="1"] .dmh-card-download-button').click();
+  });
+  await page.waitForFunction(() => window.requests.length === 1);
+  // A 还在下载时，B 已有成功记录，随后切换模板和动图设置手动重下 B。
+  await page.evaluate(() => {
+    const { app, downloads } = window.fixture;
+    downloads.upsertRecord({ id: '2', filename: 'old-2.jpg', downloadedAt: Date.now(), url: app.posts[1].fileUrl });
+    app.downloadFilenameTemplates.danbooru = 'second-{postid}';
+    downloads.ugoiraSettings.format = 'webm';
+    document.querySelector('.dmh-card[data-id="2"] .dmh-card-download-button').click();
+  });
+  await page.waitForFunction(() => window.requests.length === 2);
+  const saved = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), singleKey);
+  assert.equal(saved.length, 2);
+  assert.deepEqual(saved.map(queue => queue.ids), [['1'], ['2']]);
+  assert.deepEqual(saved.map(queue => queue.templates.danbooru), ['first-{postid}', 'second-{postid}']);
+  assert.deepEqual(saved.map(queue => queue.settings.format), ['gif', 'webm']);
+  assert(saved[1].created >= saved[0].created);
+  const retryCreated = saved[1].created;
+
+  await reload();
+  assert(await el('recovery').isVisible());
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+  // 刷新后 B 旧成功记录仍在历史中；时间恰好等于本次重下开始时间，不能算这次已完成。
+  await page.evaluate(created => {
+    const { app, downloads } = window.fixture;
+    downloads.upsertRecord({ id: '2', filename: 'old-2.jpg', downloadedAt: created, url: app.posts[1].fileUrl });
+  }, retryCreated);
+  await click('recovery-start');
+  await page.waitForFunction(() => window.requests.length === 2);
+  const resumed = await page.evaluate(() => window.requests.map(request => ({ name: request.name, url: request.url })));
+  const byUrl = Object.fromEntries(resumed.map(item => [item.url, item.name]));
+  assert.equal(byUrl['https://cdn.donmai.us/1.jpg'], 'first-1.jpg');
+  assert.equal(byUrl['https://cdn.donmai.us/2.jpg'], 'second-2.jpg');
+  await page.evaluate(() => { for (const request of window.requests) request.onload(); });
+  await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
+  await page.waitForFunction(() => window.fixture.downloads.has('1') && window.fixture.downloads.has('2'));
+  assert(!(await el('recovery').isVisible()));
+}
+
+async function unloadReset({ page, click, el }) {
+  const singleKey = 'danbooru-masonry.queue.v1.single';
+  const tap = id => page.evaluate(cardId => {
+    document.querySelector(`.dmh-card[data-id="${cardId}"] .dmh-card-download-button`).click();
+  }, id);
+  await click('download-manager-close');
+  await page.evaluate(() => {
+    const { app, appendCards } = window.fixture;
+    appendCards(app, app.posts, 0, () => {});
+  });
+  await tap('1');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert(await page.evaluate(key => !!sessionStorage.getItem(key), singleKey));
+  // 模拟进入前进后退缓存后返回，再主动取消。
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await tap('1');
+  await page.waitForFunction(() => !window.fixture.downloads.isDownloading('1'));
+  await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
+
+  // 模拟离开被取消（beforeunload 后重新获得焦点），随后任务失败。
+  await tap('2');
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert(await page.evaluate(key => !!sessionStorage.getItem(key), singleKey));
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await page.evaluate(() => window.requests[1].onerror({ error: 'boom' }));
+  await page.waitForFunction(() => !window.fixture.downloads.isDownloading('2'));
+  await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
+
+  await page.reload();
+  await page.evaluate(installMocks);
+  await page.evaluate(instrumented);
+  await page.evaluate(mount, 'unloadReset');
+  await click('download-manager-open');
+  assert(!(await el('recovery').isVisible()));
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+}
+
+async function storageIsolation({ page, click, el }) {
+  const singleKey = 'danbooru-masonry.queue.v1.single';
+  const batchKey = 'danbooru-masonry.queue.v1';
+  const reload = async () => {
+    await page.reload();
+    await page.evaluate(installMocks);
+    await page.evaluate(instrumented);
+    await page.evaluate(mount, 'storageIsolation');
+    assert.equal(await el('download-manager').isVisible(), false);
+    await click('download-manager-open');
+  };
+  const cards = async () => {
+    await click('download-manager-close');
+    await page.evaluate(() => {
+      const { app, appendCards } = window.fixture;
+      appendCards(app, app.posts, 0, () => {});
+    });
+  };
+
+  // 批量记录有效、单张记录 JSON 损坏：仍提示并恢复批量队列。
+  await click('select-downloads');
+  await click('selection-all');
+  await click('selection-download');
+  await page.waitForFunction(key => !!sessionStorage.getItem(key), batchKey);
+  await page.waitForFunction(() => window.requests.length === 1);
+  await page.evaluate(key => sessionStorage.setItem(key, '{broken'), singleKey);
+  await reload();
+  assert(await el('recovery').isVisible());
+  await click('recovery-start');
+  for (let i = 0; i < 3; i++) {
+    await page.waitForFunction(count => window.requests.length > count, i);
+    assert.match(await page.evaluate(index => window.requests[index].url, i), new RegExp('\\/' + (i + 1) + '\\.jpg$'));
+    await page.evaluate(index => window.requests[index].onload(), i);
+  }
+  await page.waitForFunction(() => !window.fixture.downloads.batch.running);
+  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), batchKey), null);
+  await reload();
+  assert(!(await el('recovery').isVisible()));
+
+  // 单张记录有效、批量记录 JSON 损坏：仍提示并恢复单张任务。
+  await page.evaluate(() => sessionStorage.clear());
+  await cards();
+  await page.evaluate(() => document.querySelector('.dmh-card[data-id="1"] .dmh-card-download-button').click());
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert(await page.evaluate(key => !!sessionStorage.getItem(key), singleKey));
+  await page.evaluate(key => sessionStorage.setItem(key, 'not json'), batchKey);
+  await reload();
+  assert(await el('recovery').isVisible());
+  await click('recovery-start');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.match(await page.evaluate(() => window.requests[0].url), /\/1\.jpg$/);
+  await page.evaluate(() => window.requests[0].onload());
+  await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
+  assert(!(await el('recovery').isVisible()));
+  await reload();
+  assert(!(await el('recovery').isVisible()));
+
+  // 首条单张记录写入失败后，下一条新任务仍应正常记录并可恢复。
+  await page.evaluate(() => sessionStorage.clear());
+  await cards();
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    let failSingle = true;
+    Storage.prototype.setItem = function setItem(key, value) {
+      if (failSingle && String(key).endsWith('.single')) {
+        failSingle = false;
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      }
+      return original.call(this, key, value);
+    };
+    document.querySelector('.dmh-card[data-id="1"] .dmh-card-download-button').click();
+  });
+  await page.waitForFunction(() => window.requests.length === 1);
+  await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
+  await page.evaluate(() => document.querySelector('.dmh-card[data-id="2"] .dmh-card-download-button').click());
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert.deepEqual(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).map(queue => queue.ids),
+    singleKey), [['2']]);
+  await reload();
+  assert(await el('recovery').isVisible());
+  await click('recovery-start');
+  await page.waitForFunction(() => window.requests.length === 1);
+  assert.match(await page.evaluate(() => window.requests[0].url), /\/2\.jpg$/);
+  await page.evaluate(() => window.requests[0].onload());
+  await page.waitForFunction(key => !sessionStorage.getItem(key), singleKey);
+  assert(!(await el('recovery').isVisible()));
 }
 
 async function queueRecovery({ page, click, el, name }) {
