@@ -89,7 +89,13 @@ export function renderShell(state: AppState): void {
                 <div class="dmh-ac" id="dmh-ac" aria-hidden="true" hidden></div>
               </div>
             </form>
-            <button class="dmh-button dmh-icon-button dmh-hot-button" id="dmh-hot-search" type="button" ${attributeMarkup("data-dmh-tooltip", "热门")} ${attributeMarkup("aria-label", "热门")}>${icons.hot}</button>
+            <button class="dmh-button dmh-icon-button" id="dmh-sort-toggle" type="button" aria-expanded="false" aria-controls="dmh-sort-panel" ${attributeMarkup('aria-label', '排序')} ${attributeMarkup('data-dmh-tooltip', '排序')}>${icons.sort}</button>
+            <div class="dmh-search-panel" id="dmh-sort-panel" hidden>
+              <button type="button" data-order="order:rank">${textMarkup('综合热门')}${icons.check}</button>
+              <button type="button" data-order="order:score">${textMarkup('最高评分')}${icons.check}</button>
+              <button type="button" data-order="order:favcount">${textMarkup('最多收藏')}${icons.check}</button>
+              <button type="button" data-order="">${textMarkup('最新发布')}${icons.check}</button>
+            </div>
             <button class="dmh-button dmh-icon-button" id="dmh-favorites-search" type="button" ${attributeMarkup('data-dmh-tooltip', canSearchFavorites ? '我的收藏' : '登录后可查看收藏')} ${attributeMarkup("aria-label", "我的收藏")} ${canSearchFavorites ? '' : 'disabled'}>${icons.favoriteStar}</button>
           </div>
           <div class="dmh-toolbar-actions">

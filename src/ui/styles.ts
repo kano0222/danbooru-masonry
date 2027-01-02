@@ -147,7 +147,9 @@ export function installStyles(): void {
     #dmh-app .dmh-search > button, #dmh-app .dmh-search-form > button, #dmh-app .dmh-theme-button, #dmh-app .dmh-language-button, #dmh-app .dmh-settings-button, #dmh-app .dmh-exit-button { height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dmh-text-muted); cursor: pointer; box-shadow: none; }
     #dmh-app .dmh-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 38px; min-width: 38px; padding: 0; }
     .dmh-icon-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; }
-    .dmh-hot-button svg { fill: currentColor; stroke: none; }
+    #dmh-app #dmh-sort-toggle:hover { background: var(--dmh-surface-hover); color: var(--dmh-text-muted); }
+    #dmh-app #dmh-sort-toggle.dmh-sorted { color: var(--dmh-accent); }
+    #dmh-app #dmh-sort-toggle[aria-expanded="true"]::after { display: none; }
     .dmh-settings-button svg { fill: currentColor; stroke: none; }
     #dmh-app [data-dmh-tooltip] { position: relative; }
     #dmh-app [data-dmh-tooltip]::after { content: attr(data-dmh-tooltip); position: absolute; top: calc(100% + 8px); left: 50%; z-index: 200; max-width: min(520px, 90vw); padding: 6px 10px; border-radius: 4px; background: rgba(33,33,33,.95); color: #fff; font-size: 12px; font-weight: 500; line-height: 1.35; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transform: translate(-50%, -4px); transition: opacity .14s ease, transform .14s ease; }
@@ -752,6 +754,14 @@ export function installStyles(): void {
     .dmh-snackbar { position: fixed; top: 72px; left: 50%; z-index: 220; max-width: min(520px, calc(100vw - 32px)); padding: 10px 18px; border: 1px solid var(--dmh-snackbar-border); border-radius: 4px; background: var(--dmh-snackbar-bg); color: #fff; font-size: 14px; line-height: 1.45; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px var(--dmh-shadow-strong); opacity: 0; pointer-events: none; transform: translate(-50%, -12px); transition: opacity .18s ease, transform .18s ease; }
     .dmh-snackbar.dmh-open { opacity: 1; transform: translate(-50%, 0); }
     #dmh-app .dmh-search-panel { position: absolute; grid-column: 2 / -1; top: 42px; left: 0; z-index: 20; width: min(496px, 100%); max-height: min(720px, calc(100dvh - 150px)); overflow: auto; scrollbar-width: none; padding: 14px; border: 1px solid var(--dmh-border); border-radius: 8px; background: var(--dmh-surface); box-shadow: 0 8px 24px var(--dmh-shadow); white-space: normal; }
+    #dmh-app #dmh-sort-panel { grid-column: 1 / 4; top: calc(50% + 26px); left: auto; right: 0; width: max-content; min-width: min(120px, 100%); max-width: 100%; padding: 4px; scrollbar-width: thin; overscroll-behavior: contain; }
+    #dmh-app #dmh-sort-panel button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 5px; background: transparent; text-align: left; }
+    #dmh-app #dmh-sort-panel button:hover { background: var(--dmh-surface-hover); }
+    #dmh-app #dmh-sort-panel button[aria-current], #dmh-app #dmh-sort-toggle[aria-expanded="true"] { color: var(--dmh-accent); background: var(--dmh-accent-soft); }
+    #dmh-app #dmh-sort-panel button svg { flex: none; }
+    #dmh-app #dmh-sort-panel button:not([aria-current]) svg { visibility: hidden; }
+    #dmh-app #dmh-sort-panel.dmh-pointer-open button:focus { outline: none; }
+    @media (pointer: coarse) { #dmh-app #dmh-sort-panel button { min-height: 44px; } }
     #dmh-app .dmh-search-panel::-webkit-scrollbar { display: none; }
     #dmh-app .dmh-search-panel[hidden], #dmh-app #dmh-search-library[hidden], #dmh-app #dmh-search-popular[hidden], #dmh-app #dmh-ac[hidden] { display: none; }
     #dmh-app .dmh-search-panel h3 { margin: 0 0 12px; color: var(--dmh-text); font-size: 14px; font-weight: 500; }

@@ -1,3 +1,4 @@
+import { syncPostSort } from '../core/search';
 import { getLanguage, textMarkup } from './i18n';
 import type { AutocompleteItem } from '../adapters/types';
 import type { AppState } from '../core/state';
@@ -81,6 +82,7 @@ export function applyAutocompleteTag(state: AppState, tag: string): void {
   const match = /\S*$/.exec(value);
   const start = match?.index ?? value.length;
   input.setRangeText(tag, start, value.length, 'end');
+  syncPostSort();
   input.focus();
   closeAutocomplete(state);
 }

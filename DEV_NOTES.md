@@ -49,6 +49,7 @@ node scripts/browser-test.mjs
 | `safebooru`、`sonohara`、`hijiribe`、`shima` | 新增站点 | 脚本匹配、站内链接、英文重下提示及标记颜色 |
 | `sharedHistory` | 跨站记录 | 五个隔离页面模拟 GM 通知，核对双向同步、ZIP 名称和清空 |
 | `historyStartup` | 启动与备份 | 延迟历史恢复时导出和手动重新下载，导入文件读取期间清空 |
+| `postSort`、`postSortEn`、`postSortDesktop` | 搜索栏排序 | 未提交输入、清空、排序标识、悬浮与焦点、键盘、触屏、窄屏、URL、后退和搜索历史 |
 | `settings` | 选项卡、动图设置 | 窄屏宽度、键盘切换、四种格式、WebM 设置生效 |
 | `tagSelection` | 查看器标签 | Alt 拖选普通标签和作者标签、保留选区 |
 | `templates`、`templatesEn` | 模板编辑器 | 气泡定位与跟随、实时文件名预览、焦点锁定、重置图标与键盘操作、窄屏插入、替换选区、撤销、单项重置、取消后重开 |

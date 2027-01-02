@@ -2,6 +2,18 @@ import type { AppState } from './state';
 import { invalidateLayout } from './masonry';
 import { setText } from '../utils/dom';
 
+export function syncPostSort(): void {
+  const input = document.getElementById('dmh-tags') as HTMLInputElement | null;
+  const toggle = document.getElementById('dmh-sort-toggle');
+  toggle?.classList.toggle('dmh-sorted', !!parseSearchOrder(input?.value ?? '').order);
+}
+
+export function setSearchInput(tags: string): void {
+  const input = document.getElementById('dmh-tags') as HTMLInputElement | null;
+  if (input) input.value = tags;
+  syncPostSort();
+}
+
 export function resetSearch(state: AppState, tags: string, page = 1): void {
   state.downloadSelection?.exit();
   invalidateLayout(state);
@@ -20,8 +32,7 @@ export function resetSearch(state: AppState, tags: string, page = 1): void {
   state.resumeDownloadPreview = undefined;
   state.requestToken += 1;
   state.onDownloadPostsChanged?.();
-  const input = document.getElementById('dmh-tags') as HTMLInputElement | null;
-  if (input) input.value = state.tags;
+  setSearchInput(state.tags);
   const pageInput = document.getElementById('dmh-page') as HTMLInputElement | null;
   if (pageInput) pageInput.value = String(state.page);
   setText('dmh-total-pages', '…');
@@ -45,6 +56,17 @@ export function getRequestTags(tags: string, hideNsfw: boolean): string {
   if (!hideNsfw) return tags;
   const query = tags.trim();
   return query ? '( ' + query + ' ) rating:g' : 'rating:g';
+}
+
+export function parseSearchOrder(query: string): { filters: string; order: string } {
+  const filters: string[] = [];
+  let order = '';
+  // Keep quoted metatag values intact, including spaces and literal "order:" text.
+  for (const term of query.match(/(?:[^\s"]|"(?:\\.|[^"\\])*(?:"|$))+/g) ?? []) {
+    if (/^order:/i.test(term)) order = term.toLowerCase();
+    else filters.push(term);
+  }
+  return { filters: filters.join(' '), order };
 }
 
 export function getFavoriteSearchTag(userId: string, username: string, isAnonymous: boolean): string {

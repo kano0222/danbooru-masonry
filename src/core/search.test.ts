@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { getDetailsTag, getFavoriteSearchTag, getRequestTags } from './search';
+import { getDetailsTag, getFavoriteSearchTag, getRequestTags, parseSearchOrder } from './search';
+
+describe('post sorting', () => {
+  it('removes all orders without dropping exclusions, groups or filters', () => {
+    expect(parseSearchOrder(' ORDER:score ( sky ~blue ) -cloud rating:g  order:favcount ')).toEqual({
+      filters: '( sky ~blue ) -cloud rating:g', order: 'order:favcount',
+    });
+  });
+
+  it('leaves quoted values and unrelated terms intact', () => {
+    const filters = 'source:"a  order:score b" border:blue ordfav:Alice';
+    expect(parseSearchOrder(filters)).toEqual({ filters, order: '' });
+  });
+
+  it('distinguishes site-wide and custom sorts from newest', () => {
+    expect(parseSearchOrder('ORDER:RANK')).toEqual({ filters: '', order: 'order:rank' });
+    expect(parseSearchOrder('sky order:random')).toEqual({ filters: 'sky', order: 'order:random' });
+    expect(parseSearchOrder('')).toEqual({ filters: '', order: '' });
+  });
+});
 
 describe('favorite search shortcut', () => {
   it('uses the signed-in username', () => {

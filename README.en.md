@@ -18,7 +18,9 @@ Browse Danbooru with multiple image layouts, Chinese tag translations, search hi
 
 ### Tag Search and Translation
 
-Typing a tag shows autocomplete suggestions. Selecting one inserts the original tag into the query. In Chinese mode, the translation table loads in the background so you can enter masonry view immediately. Available translations appear automatically in suggestions, the viewer, and the original site’s left sidebar. The search bar includes Hot and personal favorites shortcuts.
+Typing a tag shows autocomplete suggestions. Selecting one inserts the original tag into the query. In Chinese mode, the translation table loads in the background so you can enter masonry view immediately. Available translations appear automatically in suggestions, the viewer, and the original site’s left sidebar.
+
+Click Sort next to the search box to choose Hot, Highest score, Most favorites, or Newest (removes the sort). Sorting uses the tags and filters currently in the box, including edits you haven’t submitted. Clear the box and choose Hot to see hot posts across the site. Sorting starts on page 1. Use your browser’s Back button to return to the previous search.
 
 After searching for a single tag, click **Tag details** to the left of the search field to see a summary, aliases, related tags and external links. Artist accounts are grouped by platform. The link at the top right opens the full entry. You can include `order:` and `rating:` filters. Details come from the original page when available and otherwise load on demand. Press Esc to close.
 
@@ -28,7 +30,7 @@ Click an empty search field to view history and popular searches. Select an entr
 
 <img src="docs/images/search-history-en.png" alt="Search history, pinned queries, and popular searches" width="600">
 
-- Submitting a search, selecting history or popular searches, or searching through viewer tags records the query. Empty searches, Hot and personal favorites shortcuts, page navigation, and refreshes do not add entries.
+- Submitting a search, selecting history or popular searches, or searching through viewer tags records the query. Empty searches, sorting, the personal favorites shortcut, page navigation, and refreshes do not add entries.
 - Up to 20 ordinary entries are kept, with recently used queries first. Use the pin to keep an entry at the top without counting toward the limit. Unpin it before deleting it. Deletion is immediate and cannot be undone.
 - History initially shows eight entries and can be expanded. Enabling “Hide popular searches” in Settings shows 16 entries by default and stops requesting popular searches.
 - History is stored locally in userscript storage and does not sync to your Danbooru account.

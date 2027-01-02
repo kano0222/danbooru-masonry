@@ -120,7 +120,7 @@ describe('search shortcuts', () => {
     expect(beforePanel).toMatch(/id="dmh-tags"[\s\S]*id="dmh-search-clear" type="button"[\s\S]*type="submit"/);
     expect(beforePanel.match(/<button /g)).toHaveLength(2);
     expect(html).not.toContain('dmh-search-library-toggle');
-    expect(html.indexOf('</form>')).toBeLessThan(html.indexOf('id="dmh-hot-search"'));
+    expect(html.indexOf('</form>')).toBeLessThan(html.indexOf('id="dmh-sort-toggle"'));
     expect(html).toMatch(/id="dmh-favorites-search"[^>]*aria-label="我的收藏"[^>]*><svg/);
     expect(html).toContain('aria-controls="dmh-search-panel"');
     expect(html).not.toContain('dmh-search-undo');

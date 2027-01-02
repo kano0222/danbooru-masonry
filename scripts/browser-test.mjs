@@ -7,7 +7,7 @@ const mirrors = ['safebooru', 'sonohara', 'hijiribe', 'shima'];
 const cases = {
   historyStartup, queueRecovery, queueRecoveryEn: queueRecovery, singleRecovery, mixedRecovery,
   singleMetadata, unloadReset, storageIsolation, cancelButton, cancelButtonEn: cancelButton,
-  viewerSwipe, tagSelection, templatesEn: templates,
+  postSort, postSortEn: postSort, postSortDesktop, viewerSwipe, tagSelection, templatesEn: templates,
   ...Object.fromEntries(mirrors.map(host => [host, mirror])),
   sharedHistory, settings, repeatDownloads, skipSaved, touchBadges, templates, directory, restore, batch, archiveFiles, archiveStream, archiveRetry, archiveRetryEn: archiveRetry, archive, archiveEn: archive, history: historyPages, historyEn: historyPages,
   historyReturn, historyBrowse, historyNavigation, historyUpdatesEn,
@@ -41,7 +41,7 @@ const browser = await chromium.launch(process.env.DMH_CHROME
   ? { executablePath: process.env.DMH_CHROME } : { channel: 'chrome' });
 try {
   for (const name of args.length ? args : Object.keys(cases)) {
-    const context = await browser.newContext({ hasTouch: ['touchBadges', 'viewerSwipe'].includes(name), locale: 'zh-CN', serviceWorkers: 'block', acceptDownloads: false });
+    const context = await browser.newContext({ hasTouch: ['touchBadges', 'viewerSwipe', 'postSort', 'postSortEn'].includes(name), locale: 'zh-CN', serviceWorkers: 'block', acceptDownloads: false });
     const page = await context.newPage();
     const errors = [];
     try {
@@ -58,7 +58,7 @@ try {
       await page.evaluate(mount, name);
       const el = id => page.locator('#dmh-' + id);
       const click = id => el(id).click();
-      await click('download-manager-open');
+      if (!name.startsWith('postSort')) await click('download-manager-open');
       await cases[name]({ page, el, click, name });
       assert.deepEqual(errors, []);
       console.log('PASS', name);
@@ -120,6 +120,133 @@ async function mount(name) {
   }
   mount();
   await downloads.ready();
+}
+
+async function postSortDesktop({ page, el }) {
+  const toggle = el('sort-toggle');
+  const panel = el('sort-panel');
+  const current = panel.locator('[aria-current]');
+  const other = panel.locator('button').first();
+  const background = locator => locator.evaluate(node => getComputedStyle(node).backgroundColor);
+  await toggle.hover();
+  const hover = await background(toggle);
+  await toggle.click();
+  assert.equal((await current.boundingBox()).height, 36);
+  assert.equal(await current.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+  await other.hover();
+  assert.equal(await background(other), hover);
+  assert.notEqual(await background(current), hover);
+  assert.equal(await background(toggle), await background(current));
+  await page.keyboard.press('Escape');
+  await toggle.press('Enter');
+  assert(await current.evaluate(node => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle === 'solid'));
+}
+
+async function postSort({ page, el, click, name }) {
+  const input = el('tags');
+  const toggle = el('sort-toggle');
+  const panel = el('sort-panel');
+  const sorted = () => toggle.evaluate(button => button.classList.contains('dmh-sorted'));
+  assert.equal(await toggle.getAttribute('aria-label'), name.endsWith('En') ? 'Sort' : '排序');
+  assert.equal(await el('hot-search').count(), 0);
+  const history = () => page.evaluate(() => window.GM_getValue('danbooru-masonry.searchLibrary'));
+  await page.evaluate(() => {
+    window.fixture.app.adapter.getPosts = async ({ tags, page }) => {
+      window.lastSearch = { tags, page };
+      return { posts: [], hasSourcePosts: false };
+    };
+  });
+  const check = async tags => {
+    assert.equal(await input.inputValue(), tags);
+    assert.equal(await el('page').inputValue(), '1');
+    assert.equal(new URL(page.url()).searchParams.get('tags') || '', tags);
+    assert.deepEqual(await page.evaluate(() => window.lastSearch), { tags, page: 1 });
+    assert(await panel.isHidden());
+  };
+  for (const width of [1280, 800, 761, 375, 320]) {
+    await page.setViewportSize({ width, height: 600 });
+    await toggle.tap();
+    assert.equal(await panel.locator('button').count(), 4);
+    const rect = await panel.boundingBox();
+    const button = await toggle.boundingBox();
+    const longest = await panel.locator('button span').evaluateAll(labels =>
+      Math.max(...labels.map(label => label.getBoundingClientRect().width)));
+    // Panel border and padding, button padding, gap and checkmark.
+    const expectedWidth = Math.max(120, longest + 10 + 20 + 10 + 16);
+    assert(Math.abs(rect.width - expectedWidth) < 1, String(rect.width));
+    assert(await panel.locator('button span').evaluateAll(labels => labels.every(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getClientRects().length === 1;
+    })));
+    assert.equal(rect.y - button.y - button.height, 8);
+    assert.equal((await panel.locator('[aria-current]').boundingBox()).height, 44);
+    assert.equal(await panel.locator('svg:visible').count(), 1);
+    assert.equal((await panel.locator('[aria-current] svg').boundingBox()).width, 16);
+    assert.equal(await panel.locator('[aria-current]').evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await panel.locator('button:focus').evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
+    assert(Math.abs(rect.x + rect.width - button.x - button.width) < 1);
+    assert(rect.x >= 0 && rect.x + rect.width <= width && rect.y + rect.height <= 600);
+    assert((await input.boundingBox()).width >= 60, 'input width at ' + width);
+    await page.keyboard.press('Escape');
+    assert(await toggle.evaluate(node => node === document.activeElement));
+  }
+  await toggle.tap();
+  const initialWidth = (await panel.boundingBox()).width;
+  assert.equal(await panel.locator('[aria-current]').innerText(), name.endsWith('En') ? 'Newest' : '最新发布');
+  await panel.locator('[data-order="order:score"]').tap();
+  await check('order:score');
+  assert(await sorted());
+  assert.equal(await history(), undefined);
+  const filters = 'sky -cloud rating:g';
+  await input.fill('original order:score');
+  await el('search').locator('[type=submit]').click();
+  const saved = await history();
+  assert(saved);
+  await el('page').fill('3');
+  await el('page').press('Enter');
+  assert.equal(await page.evaluate(() => window.lastSearch.page), 3);
+  const draft = filters + ' order:rank';
+  await input.fill(draft);
+  await toggle.tap();
+  assert.equal(await panel.locator('button').count(), 4);
+  assert.equal(await panel.locator('[aria-current]').getAttribute('data-order'), 'order:rank');
+  assert(await el('search-panel').isHidden());
+  await page.keyboard.press('Escape');
+  assert.equal(await input.inputValue(), draft);
+  await toggle.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await check(filters + ' order:score');
+  await toggle.tap();
+  assert.equal(await panel.locator('[aria-current]').getAttribute('data-order'), 'order:score');
+  assert.equal((await panel.boundingBox()).width, initialWidth);
+  await panel.locator('[data-order="order:favcount"]').tap();
+  await check(filters + ' order:favcount');
+  await toggle.tap();
+  await panel.locator('[data-order=""]').tap();
+  await check(filters);
+  assert.equal(await sorted(), false);
+  await click('search-clear');
+  await toggle.tap();
+  await panel.locator('[data-order="order:rank"]').tap();
+  await check('order:rank');
+  await toggle.tap();
+  assert.equal(await panel.locator('button').count(), 4);
+  await page.goBack();
+  await page.waitForFunction(value => document.getElementById('dmh-tags').value === value, filters);
+  assert.equal(await sorted(), false);
+  assert(await panel.isHidden());
+  await toggle.tap();
+  await input.tap();
+  assert(await panel.isHidden());
+  await input.fill('order:score');
+  assert(await sorted());
+  await toggle.tap();
+  await panel.locator('[data-order=""]').tap();
+  await check('');
+  assert.deepEqual(await history(), saved);
 }
 
 async function historyStartup({ page, click }) {

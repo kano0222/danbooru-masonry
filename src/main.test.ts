@@ -91,6 +91,11 @@ function node() {
 }
 let nodes: Map<string, ReturnType<typeof node>>;
 let adapter: DanbooruAdapter;
+function selectRankOrder() {
+  const target = { closest: () => ({ dataset: { order: 'order:rank' } }) };
+  nodes.get('dmh-sort-panel')!.handlers.get('click')!.forEach(handler => handler({ target }));
+}
+
 function renderedState(): AppState {
   return vi.mocked(renderShell).mock.calls[0][0];
 }
@@ -429,7 +434,7 @@ describe('masonry launch and tag search', () => {
     boot(adapter);
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
     expect(save).not.toHaveBeenCalled();
-    nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
+    selectRankOrder();
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledTimes(2));
     expect(save).not.toHaveBeenCalled();
     nodes.get('dmh-tags')!.value = ' a b ';
@@ -543,18 +548,19 @@ describe('masonry launch and tag search', () => {
     expect(input.blur).toHaveBeenCalledOnce();
     expect(renderedState().tags).toBe('new_tag');
   });
-  it('searches ranked posts from the hot shortcut', async () => {
+  it('sorts the unsubmitted input and replaces previous orders', async () => {
     boot(adapter);
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
     vi.mocked(adapter.getPosts).mockClear();
-    nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
+    nodes.get('dmh-tags')!.value = 'sky order:score -cloud order:random';
+    selectRankOrder();
     await vi.waitFor(() => expect(adapter.getPosts).toHaveBeenCalledOnce());
-    expect(renderedState().tags).toBe('order:rank');
-    expect(nodes.get('dmh-tags')!.value).toBe('order:rank');
+    expect(renderedState().tags).toBe('sky -cloud order:rank');
+    expect(nodes.get('dmh-tags')!.value).toBe('sky -cloud order:rank');
     expect(history.pushState).toHaveBeenLastCalledWith(
-      expect.objectContaining({ dmh: expect.objectContaining({ tags: 'order:rank' }) }),
+      expect.objectContaining({ dmh: expect.objectContaining({ tags: 'sky -cloud order:rank' }) }),
       '',
-      adapter.getPostsPageUrl('order:rank', 1),
+      adapter.getPostsPageUrl('sky -cloud order:rank', 1),
     );
   });
   it('searches the current user favorites and ignores missing identity', async () => {
@@ -775,7 +781,7 @@ describe('browser history and viewer media events', () => {
 
     (window as unknown as { scrollY: number }).scrollY = 240;
     vi.mocked(adapter.getPosts).mockResolvedValueOnce({ posts: [rankedPost], hasSourcePosts: true });
-    nodes.get('dmh-hot-search')!.handlers.get('click')!.forEach((handler) => handler({}));
+    selectRankOrder();
     await vi.waitFor(() => expect(renderedState().posts).toEqual([rankedPost]));
 
     const popstate = vi.mocked(window.addEventListener).mock.calls.find(

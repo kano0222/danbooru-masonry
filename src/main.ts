@@ -32,6 +32,7 @@ import { downloads } from './core/downloads';
 import { installStyles } from './ui/styles';
 import { bindViewerLayout } from './ui/viewerLayout';
 import { bindSearchLibrary } from './ui/searchLibrary';
+import { bindPostSort } from './ui/postSort';
 import { bindTagDetails } from './ui/tagDetails';
 import { fetchPopularSearches } from './api/popularSearches';
 import { applyTheme, getNextThemeMode } from './ui/theme';
@@ -58,7 +59,7 @@ import {
   scheduleVirtualMasonry,
   shouldLoadMore,
 } from './core/masonry';
-import { getFavoriteSearchTag, getRequestTags, resetSearch } from './core/search';
+import { getFavoriteSearchTag, getRequestTags, resetSearch, setSearchInput } from './core/search';
 import {
   addBlacklistRuleSource,
   captureBlacklist,
@@ -365,7 +366,7 @@ function bindShellEvents(state: AppState, initialTagDetails?: TagDetails | null)
     searchLibrary.record(query);
     searchTags(query);
   });
-  byId('dmh-hot-search')?.addEventListener('click', () => searchTags('order:rank'));
+  bindPostSort(searchTags, searchLibrary.close);
   byId('dmh-favorites-search')?.addEventListener('click', () => {
     const tag = getFavoriteSearchTag(
       currentUserId(),
@@ -1088,8 +1089,7 @@ function handleHistoryNavigation(state: AppState, event: PopStateEvent): void {
   state.viewerPost = null;
   setText('dmh-total-pages', state.totalPages === null ? '…' : String(state.totalPages));
   if (state.totalPages === null) void loadTotalPages(state, state.requestToken);
-  const tagsInput = byId<HTMLInputElement>('dmh-tags');
-  if (tagsInput) tagsInput.value = state.tags;
+  setSearchInput(state.tags);
   setPageInputValue(state.loadedPage || state.searchStartPage);
   const grid = byId('dmh-grid');
   if (grid) {
